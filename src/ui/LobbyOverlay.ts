@@ -1028,7 +1028,7 @@ export class LobbyOverlay {
       {
         value: 'builtin',
         label: 'In Game Music',
-        subtitle: 'ROYALTY-FREE TRACKS',
+        subtitle: `${BUILT_IN_TRACKS.length} BUILT-IN SONGS`,
         icon: 'music_note',
       },
       {
@@ -1063,23 +1063,25 @@ export class LobbyOverlay {
 
     modeField.append(modeLabel, modeSelect.root);
 
-    // 2a. Contextual selector for "In Game Music": free music dropdown
+    // 2a. Contextual selector for "In Game Music": built-in soundtrack dropdown
     const builtinWrap = document.createElement('div');
     builtinWrap.className = 'field-group';
     const trackLabel = document.createElement('label');
     trackLabel.className = 'mono-tag muted';
     trackLabel.htmlFor = `${idPrefix}TrackSelect`;
-    trackLabel.textContent = 'FREE TRACK';
+    trackLabel.textContent = 'IN-GAME SONG';
 
     const trackSelect = new SlateDropdown({
       id: `${idPrefix}TrackSelect`,
-      ariaLabel: 'Free Track',
-      placeholder: 'Select a free track...',
+      ariaLabel: 'In-Game Song',
+      placeholder: 'Select a song...',
       initialValue: this.selectedBuiltInTrackId,
       options: BUILT_IN_TRACKS.map((track) => ({
         value: track.id,
-        label: track.label.replace(/\s*\(\d+\s*BPM\)\s*$/i, ''),
-        subtitle: `${track.bpm} BPM · ROYALTY-FREE`,
+        label: track.label,
+        subtitle: track.tag
+          ? `${track.tag.toUpperCase()} · ${track.duration}`
+          : track.duration,
         icon: 'graphic_eq',
       })),
       onChange: (trackId) => {

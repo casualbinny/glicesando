@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { WebSocketServer } from 'ws';
@@ -23,6 +23,9 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.woff2': 'font/woff2',
   '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
   '.wav': 'audio/wav',
 };
 
@@ -50,8 +53,17 @@ function createHttpHandler(getRoomCount: () => number) {
 
     // Serve built static frontend from dist/ when present (all-in-one deploy mode)
     if (existsSync(DIST_DIR)) {
+      let decodedPath: string;
+      try {
+        decodedPath = decodeURIComponent(pathname);
+      } catch {
+        res.writeHead(400);
+        res.end('Bad Request');
+        return;
+      }
+
       const cleanRel = normalize(
-        pathname === '/' ? '/index.html' : pathname
+        decodedPath === '/' ? '/index.html' : decodedPath
       ).replace(/^(\.\.(\/|\\|$))+/, '');
       let filePath = join(DIST_DIR, cleanRel);
 
@@ -62,6 +74,11 @@ function createHttpHandler(getRoomCount: () => number) {
       }
 
       if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
+        if (decodedPath.startsWith('/songs/')) {
+          res.writeHead(404);
+          res.end('Not Found');
+          return;
+        }
         // SPA fallback to dist/index.html for invite links like /?room=<token>
         filePath = join(DIST_DIR, 'index.html');
       }
@@ -69,12 +86,56 @@ function createHttpHandler(getRoomCount: () => number) {
       if (existsSync(filePath)) {
         const ext = extname(filePath).toLowerCase();
         const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-        const isImmutableAsset = pathname.startsWith('/assets/');
+        const isImmutableAsset = decodedPath.startsWith('/assets/');
+        const cacheControl = isImmutableAsset
+          ? 'public, max-age=31536000, immutable'
+          : decodedPath.startsWith('/songs/')
+            ? 'public, max-age=86400'
+            : 'no-cache';
+
+        if (contentType.startsWith('audio/')) {
+          const fileSize = statSync(filePath).size;
+          const rangeHeader = req.headers.range;
+          if (rangeHeader) {
+            const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+            if (!match) {
+              res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+              res.end();
+              return;
+            }
+            const start = match[1] ? Number(match[1]) : 0;
+            const end = match[2]
+              ? Math.min(Number(match[2]), fileSize - 1)
+              : fileSize - 1;
+            if (start >= fileSize || start > end) {
+              res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+              res.end();
+              return;
+            }
+            res.writeHead(206, {
+              'Content-Type': contentType,
+              'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': String(end - start + 1),
+              'Cache-Control': cacheControl,
+            });
+            createReadStream(filePath, { start, end }).pipe(res);
+            return;
+          }
+
+          res.writeHead(200, {
+            'Content-Type': contentType,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(fileSize),
+            'Cache-Control': cacheControl,
+          });
+          createReadStream(filePath).pipe(res);
+          return;
+        }
+
         res.writeHead(200, {
           'Content-Type': contentType,
-          'Cache-Control': isImmutableAsset
-            ? 'public, max-age=31536000, immutable'
-            : 'no-cache',
+          'Cache-Control': cacheControl,
         });
         res.end(readFileSync(filePath));
         return;

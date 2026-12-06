@@ -779,10 +779,10 @@ function bootstrap(): void {
         try {
           if (selectedAudio === 'builtin') {
             if (!selectedBuiltInTrackId) {
-              hud.showWarning('Please choose a free track first.');
+              hud.showWarning('Please choose a song first.');
               return;
             }
-            await soloAudioInput.startDemoTrack(selectedBuiltInTrackId);
+            await soloAudioInput.startBuiltInTrack(selectedBuiltInTrackId);
           } else if (selectedAudio === 'file') {
             if (!selectedFile) {
               hud.showWarning('Please choose an audio file first.');

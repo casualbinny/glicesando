@@ -1,6 +1,6 @@
 import { BUILT_IN_TRACKS } from './audioSourceManager';
 
-export type AudioSourceKind = 'none' | 'file' | 'live' | 'demo';
+export type AudioSourceKind = 'none' | 'file' | 'live' | 'builtin';
 
 export interface CaptureControllerLike {
   setFocusBehavior?: (
@@ -20,7 +20,7 @@ export class AudioInputManager {
 
   private activeSource: AudioSourceKind = 'none';
 
-  // File playback state
+  // Audio element playback state (shared by built-in tracks and local files)
   private audioEl: HTMLAudioElement | null = null;
   private mediaElSource: MediaElementAudioSourceNode | null = null;
   private currentFileUrl: string | null = null;
@@ -28,15 +28,6 @@ export class AudioInputManager {
   // Live capture state
   private liveStream: MediaStream | null = null;
   private liveSourceNode: MediaStreamAudioSourceNode | null = null;
-
-  // Built-in procedural demo track state
-  private demoBus: GainNode | null = null;
-  private demoSpeakerGain: GainNode | null = null;
-  private demoNoiseBuffer: AudioBuffer | null = null;
-  private demoTimer: ReturnType<typeof setInterval> | null = null;
-  private demoStep = 0;
-  private demoNextNoteTime = 0;
-  private demoPaused = false;
 
   private onSourceEndedCb: ((reason: string) => void) | null = null;
 
@@ -103,57 +94,28 @@ export class AudioInputManager {
       this.liveStream = null;
     }
 
-    // Stop built-in procedural demo track
-    if (this.demoTimer) {
-      clearInterval(this.demoTimer);
-      this.demoTimer = null;
-    }
-    if (this.demoBus) {
-      try {
-        this.demoBus.disconnect();
-      } catch {
-        // ignore
-      }
-      this.demoBus = null;
-    }
-    if (this.demoSpeakerGain) {
-      try {
-        this.demoSpeakerGain.disconnect();
-      } catch {
-        // ignore
-      }
-      this.demoSpeakerGain = null;
-    }
-    this.demoPaused = false;
-
     this.activeSource = 'none';
   }
 
   async setPaused(paused: boolean): Promise<void> {
-    if (this.activeSource === 'file' && this.audioEl) {
+    if (
+      (this.activeSource === 'file' || this.activeSource === 'builtin') &&
+      this.audioEl
+    ) {
       if (paused) {
         this.audioEl.pause();
       } else {
         await this.ensureContext();
         await this.audioEl.play();
       }
-    } else if (this.activeSource === 'demo') {
-      this.demoPaused = paused;
-      if (this.demoSpeakerGain && this.ctx) {
-        this.demoSpeakerGain.gain.setTargetAtTime(
-          paused ? 0 : 0.24,
-          this.ctx.currentTime,
-          0.03
-        );
-      }
-      if (!paused && this.ctx) {
-        await this.ensureContext();
-        this.demoNextNoteTime = this.ctx.currentTime + 0.05;
-      }
     }
   }
 
-  async startFile(file: File): Promise<void> {
+  private async startAudioElementUrl(
+    url: string,
+    kind: 'file' | 'builtin',
+    isObjectUrl: boolean
+  ): Promise<void> {
     const ctx = await this.ensureContext();
     this.stopCurrentSource();
     if (!this.analysisInput) return;
@@ -166,9 +128,14 @@ export class AudioInputManager {
 
     if (this.currentFileUrl) {
       URL.revokeObjectURL(this.currentFileUrl);
+      this.currentFileUrl = null;
     }
-    this.currentFileUrl = URL.createObjectURL(file);
-    this.audioEl.src = this.currentFileUrl;
+    if (isObjectUrl) {
+      this.currentFileUrl = url;
+    }
+
+    this.audioEl.src = url;
+    this.audioEl.currentTime = 0;
 
     if (!this.mediaElSource) {
       this.mediaElSource = ctx.createMediaElementSource(this.audioEl);
@@ -178,8 +145,13 @@ export class AudioInputManager {
     this.mediaElSource.connect(this.analysisInput);
     this.mediaElSource.connect(ctx.destination);
 
-    this.activeSource = 'file';
+    this.activeSource = kind;
     await this.audioEl.play();
+  }
+
+  async startFile(file: File): Promise<void> {
+    const objectUrl = URL.createObjectURL(file);
+    await this.startAudioElementUrl(objectUrl, 'file', true);
   }
 
   async startLiveCapture(): Promise<void> {
@@ -261,175 +233,11 @@ export class AudioInputManager {
   }
 
   /**
-   * Built-in royalty-free procedural stereo tracks (`aurora-pulse` 120 BPM, `glacier-drift` 128 BPM).
+   * Plays a built-in soundtrack track from `public/songs/`.
    */
-  async startDemoTrack(trackId = BUILT_IN_TRACKS[0].id): Promise<void> {
+  async startBuiltInTrack(trackId = BUILT_IN_TRACKS[0].id): Promise<void> {
     const trackInfo =
       BUILT_IN_TRACKS.find((t) => t.id === trackId) ?? BUILT_IN_TRACKS[0];
-    const isDrift = trackInfo.id === 'glacier-drift';
-    const ctx = await this.ensureContext();
-    this.stopCurrentSource();
-    if (!this.analysisInput) return;
-
-    this.demoBus = ctx.createGain();
-    this.demoBus.gain.value = 0.85;
-    this.demoSpeakerGain = ctx.createGain();
-    this.demoSpeakerGain.gain.value = 0.24;
-
-    this.demoBus.connect(this.analysisInput);
-    this.demoBus.connect(this.demoSpeakerGain);
-    this.demoSpeakerGain.connect(ctx.destination);
-
-    if (!this.demoNoiseBuffer) {
-      const length = Math.floor(ctx.sampleRate * 0.25);
-      const buf = ctx.createBuffer(1, length, ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < length; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
-      this.demoNoiseBuffer = buf;
-    }
-
-    this.demoStep = 0;
-    this.demoPaused = false;
-    this.demoNextNoteTime = ctx.currentTime + 0.04;
-    this.activeSource = 'demo';
-
-    // 16th-note step derived from track BPM
-    const stepDur = 60 / trackInfo.bpm / 4;
-    const kickPattern = isDrift
-      ? [
-          1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1,
-          1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0,
-          1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1,
-          1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0,
-        ]
-      : [
-          1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0,
-          1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0,
-          1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0,
-          1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0,
-        ];
-    const bassNotesHz = isDrift
-      ? [65.41, 65.41, 73.42, 82.41, 55.0, 61.74, 73.42, 98.0]
-      : [55.0, 55.0, 65.41, 73.42, 65.41, 49.0, 61.74, 82.41];
-    const leadNotesHz = isDrift
-      ? [
-          523.25, 659.25, 783.99, 659.25, 587.33, 659.25, 783.99, 880.0,
-          783.99, 659.25, 587.33, 523.25, 587.33, 659.25, 783.99, 659.25,
-        ]
-      : [
-          440.0, 523.25, 659.25, 587.33, 523.25, 392.0, 493.88, 659.25,
-          783.99, 659.25, 587.33, 523.25, 440.0, 493.88, 523.25, 659.25,
-        ];
-
-    const scheduleStep = (step: number, time: number) => {
-      if (!this.demoBus) return;
-      const s64 = step % 64;
-      const barGroup = Math.floor((step % 128) / 32); // 16-second unique phrase envelope
-      const phraseBassScale =
-        barGroup === 0 ? 1.0 : barGroup === 1 ? 0.55 : barGroup === 2 ? 0.85 : 0.38;
-
-      // Punchy kick drum
-      if (kickPattern[s64] && !(barGroup === 3 && s64 >= 48 && s64 < 56)) {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(135, time);
-        osc.frequency.exponentialRampToValueAtTime(42, time + 0.11);
-        g.gain.setValueAtTime(0.85 * phraseBassScale, time);
-        g.gain.exponentialRampToValueAtTime(0.001, time + 0.19);
-        osc.connect(g);
-        g.connect(this.demoBus);
-        osc.start(time);
-        osc.stop(time + 0.2);
-      }
-
-      // Syncopated warm sub-bass synth (changes pitch every 8 steps)
-      if (s64 % 4 === 0 || s64 === 14 || s64 === 30 || s64 === 46 || s64 === 60) {
-        const bassHz = bassNotesHz[Math.floor(s64 / 8) % bassNotesHz.length];
-        const osc = ctx.createOscillator();
-        const filt = ctx.createBiquadFilter();
-        const g = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(bassHz, time);
-        filt.type = 'lowpass';
-        filt.frequency.setValueAtTime(280, time);
-        filt.frequency.exponentialRampToValueAtTime(110, time + 0.24);
-        g.gain.setValueAtTime(0.45, time);
-        g.gain.exponentialRampToValueAtTime(0.001, time + 0.28);
-        osc.connect(filt);
-        filt.connect(g);
-        g.connect(this.demoBus);
-        osc.start(time);
-        osc.stop(time + 0.3);
-      }
-
-      // Warm sustained Nordic synth pad chord (keeps steady musical bed between beats)
-      if (s64 % 8 === 0) {
-        const rootHz = bassNotesHz[Math.floor(s64 / 8) % bassNotesHz.length] * 4;
-        for (const ratio of [1, 1.5]) {
-          const osc = ctx.createOscillator();
-          const filt = ctx.createBiquadFilter();
-          const g = ctx.createGain();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(rootHz * ratio, time);
-          filt.type = 'lowpass';
-          filt.frequency.setValueAtTime(950, time);
-          g.gain.setValueAtTime(0.001, time);
-          g.gain.linearRampToValueAtTime(0.14, time + 0.08);
-          g.gain.exponentialRampToValueAtTime(0.03, time + 0.96);
-          osc.connect(filt);
-          filt.connect(g);
-          g.connect(this.demoBus);
-          osc.start(time);
-          osc.stop(time + 1.02);
-        }
-      }
-
-      // Shimmering stereo-panned Nordic arpeggio lead
-      if (s64 % 2 === 0) {
-        const noteHz = leadNotesHz[(s64 >> 1) % leadNotesHz.length];
-        const osc = ctx.createOscillator();
-        const panner = ctx.createStereoPanner();
-        const g = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(noteHz, time);
-        panner.pan.setValueAtTime(Math.sin(s64 * 0.45) * 0.65, time);
-        g.gain.setValueAtTime(0.16, time);
-        g.gain.exponentialRampToValueAtTime(0.001, time + 0.18);
-        osc.connect(g);
-        g.connect(panner);
-        panner.connect(this.demoBus);
-        osc.start(time);
-        osc.stop(time + 0.2);
-      }
-
-      // Crisp offbeat hi-hat / sparkle
-      if (s64 % 4 === 2 && this.demoNoiseBuffer) {
-        const src = ctx.createBufferSource();
-        src.buffer = this.demoNoiseBuffer;
-        const hp = ctx.createBiquadFilter();
-        hp.type = 'highpass';
-        hp.frequency.setValueAtTime(6500, time);
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(0.14, time);
-        g.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
-        src.connect(hp);
-        hp.connect(g);
-        g.connect(this.demoBus);
-        src.start(time);
-        src.stop(time + 0.07);
-      }
-    };
-
-    this.demoTimer = setInterval(() => {
-      if (this.demoPaused || this.activeSource !== 'demo') return;
-      while (this.demoNextNoteTime < ctx.currentTime + 0.16) {
-        scheduleStep(this.demoStep, this.demoNextNoteTime);
-        this.demoStep++;
-        this.demoNextNoteTime += stepDur;
-      }
-    }, 40);
+    await this.startAudioElementUrl(trackInfo.url, 'builtin', false);
   }
 }

@@ -657,7 +657,7 @@ export class HudOverlay {
       {
         value: 'builtin',
         label: 'In Game Music',
-        subtitle: 'ROYALTY-FREE TRACKS',
+        subtitle: `${BUILT_IN_TRACKS.length} BUILT-IN SONGS`,
         icon: 'music_note',
       },
       {
@@ -691,23 +691,25 @@ export class HudOverlay {
 
     soloModeField.append(soloModeLabel, this.soloModeSelect.root);
 
-    // 1. In Game Music: free track dropdown
+    // 1. In Game Music: built-in soundtrack dropdown
     this.soloBuiltInWrap = document.createElement('div');
     this.soloBuiltInWrap.className = 'field-group';
     const trackLabel = document.createElement('label');
     trackLabel.className = 'mono-tag muted';
     trackLabel.htmlFor = 'soloTrackSelect';
-    trackLabel.textContent = 'FREE TRACK';
+    trackLabel.textContent = 'IN-GAME SONG';
 
     this.soloTrackSelect = new SlateDropdown({
       id: 'soloTrackSelect',
-      ariaLabel: 'Free Track',
-      placeholder: 'Select a free track...',
+      ariaLabel: 'In-Game Song',
+      placeholder: 'Select a song...',
       initialValue: '',
       options: BUILT_IN_TRACKS.map((track) => ({
         value: track.id,
-        label: track.label.replace(/\s*\(\d+\s*BPM\)\s*$/i, ''),
-        subtitle: `${track.bpm} BPM · ROYALTY-FREE`,
+        label: track.label,
+        subtitle: track.tag
+          ? `${track.tag.toUpperCase()} · ${track.duration}`
+          : track.duration,
         icon: 'graphic_eq',
       })),
       onChange: (id) => {

@@ -234,6 +234,8 @@ export class SlateDropdown {
     }
     this.menuEl.classList.remove('hidden');
     this.positionMenu();
+    const selectedEl = this.optionEls.get(this.currentValue);
+    selectedEl?.scrollIntoView({ block: 'nearest' });
 
     window.addEventListener('pointerdown', this.handleOutsidePointer, true);
     window.addEventListener('keydown', this.handleKeyDown, true);
@@ -268,19 +270,20 @@ export class SlateDropdown {
     this.menuEl.style.left = `${Math.round(left)}px`;
     this.menuEl.style.maxHeight = '';
 
-    const menuHeight = this.menuEl.offsetHeight || 180;
+    const maxCap = 340;
+    const menuHeight = Math.min(this.menuEl.offsetHeight || 180, maxCap);
     const spaceBelow = viewportH - rect.bottom - gap - 8;
     const spaceAbove = rect.top - gap - 8;
 
     if (spaceBelow < menuHeight && spaceAbove > spaceBelow) {
       this.menuEl.style.top = '';
       this.menuEl.style.bottom = `${Math.round(viewportH - rect.top + gap)}px`;
-      this.menuEl.style.maxHeight = `${Math.max(110, Math.round(spaceAbove))}px`;
+      this.menuEl.style.maxHeight = `${Math.max(110, Math.min(maxCap, Math.round(spaceAbove)))}px`;
       this.menuEl.classList.add('flipped');
     } else {
       this.menuEl.style.bottom = '';
       this.menuEl.style.top = `${Math.round(rect.bottom + gap)}px`;
-      this.menuEl.style.maxHeight = `${Math.max(110, Math.round(spaceBelow))}px`;
+      this.menuEl.style.maxHeight = `${Math.max(110, Math.min(maxCap, Math.round(spaceBelow)))}px`;
       this.menuEl.classList.remove('flipped');
     }
   }
