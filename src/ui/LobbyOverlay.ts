@@ -1069,12 +1069,12 @@ export class LobbyOverlay {
     const trackLabel = document.createElement('label');
     trackLabel.className = 'mono-tag muted';
     trackLabel.htmlFor = `${idPrefix}TrackSelect`;
-    trackLabel.textContent = 'IN-GAME SONG';
+    trackLabel.textContent = 'SELECT INITIAL SONG';
 
     const trackSelect = new SlateDropdown({
       id: `${idPrefix}TrackSelect`,
-      ariaLabel: 'In-Game Song',
-      placeholder: 'Select a song...',
+      ariaLabel: 'Select initial song',
+      placeholder: 'Select initial song...',
       initialValue: this.selectedBuiltInTrackId,
       options: BUILT_IN_TRACKS.map((track) => ({
         value: track.id,

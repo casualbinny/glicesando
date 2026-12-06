@@ -779,7 +779,7 @@ function bootstrap(): void {
         try {
           if (selectedAudio === 'builtin') {
             if (!selectedBuiltInTrackId) {
-              hud.showWarning('Please choose a song first.');
+              hud.showWarning('Please select an initial song first.');
               return;
             }
             await soloAudioInput.startBuiltInTrack(selectedBuiltInTrackId);

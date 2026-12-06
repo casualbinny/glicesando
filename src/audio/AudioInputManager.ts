@@ -1,4 +1,4 @@
-import { BUILT_IN_TRACKS } from './audioSourceManager';
+import { BUILT_IN_TRACKS, pickNextBuiltInTrack } from './audioSourceManager';
 
 export type AudioSourceKind = 'none' | 'file' | 'live' | 'builtin';
 
@@ -24,6 +24,8 @@ export class AudioInputManager {
   private audioEl: HTMLAudioElement | null = null;
   private mediaElSource: MediaElementAudioSourceNode | null = null;
   private currentFileUrl: string | null = null;
+  private activeBuiltInTrackId: string | null = null;
+  private readonly playedBuiltInIds = new Set<string>();
 
   // Live capture state
   private liveStream: MediaStream | null = null;
@@ -67,8 +69,10 @@ export class AudioInputManager {
   stopCurrentSource(): void {
     // Stop file playback (keep single MediaElementAudioSourceNode reusable)
     if (this.audioEl) {
+      this.audioEl.onended = null;
       this.audioEl.pause();
     }
+    this.activeBuiltInTrackId = null;
     if (this.mediaElSource) {
       try {
         this.mediaElSource.disconnect();
@@ -114,7 +118,8 @@ export class AudioInputManager {
   private async startAudioElementUrl(
     url: string,
     kind: 'file' | 'builtin',
-    isObjectUrl: boolean
+    isObjectUrl: boolean,
+    builtInTrackId: string | null = null
   ): Promise<void> {
     const ctx = await this.ensureContext();
     this.stopCurrentSource();
@@ -122,7 +127,6 @@ export class AudioInputManager {
 
     if (!this.audioEl) {
       this.audioEl = document.createElement('audio');
-      this.audioEl.loop = true;
       this.audioEl.crossOrigin = 'anonymous';
     }
 
@@ -134,6 +138,8 @@ export class AudioInputManager {
       this.currentFileUrl = url;
     }
 
+    this.audioEl.loop = kind === 'file';
+    this.audioEl.onended = null;
     this.audioEl.src = url;
     this.audioEl.currentTime = 0;
 
@@ -146,7 +152,24 @@ export class AudioInputManager {
     this.mediaElSource.connect(ctx.destination);
 
     this.activeSource = kind;
+    this.activeBuiltInTrackId = builtInTrackId;
     await this.audioEl.play();
+
+    if (kind === 'builtin' && builtInTrackId) {
+      this.playedBuiltInIds.add(builtInTrackId);
+      this.audioEl.onended = () => {
+        if (this.activeSource !== 'builtin' || !this.activeBuiltInTrackId) {
+          return;
+        }
+        const nextTrack = pickNextBuiltInTrack(
+          this.activeBuiltInTrackId,
+          this.playedBuiltInIds
+        );
+        void this.startBuiltInTrack(nextTrack.id, false).catch(() => {
+          // Ignore if playback cannot continue
+        });
+      };
+    }
   }
 
   async startFile(file: File): Promise<void> {
@@ -233,11 +256,18 @@ export class AudioInputManager {
   }
 
   /**
-   * Plays a built-in soundtrack track from `public/songs/`.
+   * Plays a built-in soundtrack track from `public/songs/` and automatically
+   * advances to a new song when the current one ends.
    */
-  async startBuiltInTrack(trackId = BUILT_IN_TRACKS[0].id): Promise<void> {
+  async startBuiltInTrack(
+    trackId = BUILT_IN_TRACKS[0].id,
+    resetHistory = true
+  ): Promise<void> {
     const trackInfo =
       BUILT_IN_TRACKS.find((t) => t.id === trackId) ?? BUILT_IN_TRACKS[0];
-    await this.startAudioElementUrl(trackInfo.url, 'builtin', false);
+    if (resetHistory) {
+      this.playedBuiltInIds.clear();
+    }
+    await this.startAudioElementUrl(trackInfo.url, 'builtin', false, trackInfo.id);
   }
 }

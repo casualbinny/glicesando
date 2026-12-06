@@ -155,6 +155,37 @@ export const BUILT_IN_TRACKS: readonly BuiltInTrackInfo[] = [
   },
 ] as const;
 
+/**
+ * Picks a new built-in track that differs from `currentTrackId`, tracking
+ * `playedIds` so every song plays once before any track repeats.
+ */
+export function pickNextBuiltInTrack(
+  currentTrackId: string,
+  playedIds: Set<string>,
+  randomFn: () => number = Math.random
+): BuiltInTrackInfo {
+  if (BUILT_IN_TRACKS.length <= 1) {
+    return BUILT_IN_TRACKS[0];
+  }
+
+  playedIds.add(currentTrackId);
+  let candidates = BUILT_IN_TRACKS.filter((t) => !playedIds.has(t.id));
+
+  if (candidates.length === 0) {
+    playedIds.clear();
+    playedIds.add(currentTrackId);
+    candidates = BUILT_IN_TRACKS.filter((t) => t.id !== currentTrackId);
+  }
+
+  const idx = Math.min(
+    candidates.length - 1,
+    Math.floor(randomFn() * candidates.length)
+  );
+  const chosen = candidates[idx];
+  playedIds.add(chosen.id);
+  return chosen;
+}
+
 interface CaptureControllerLike {
   setFocusBehavior?: (
     behavior: 'focus-captured-surface' | 'no-focus-change'
@@ -257,6 +288,8 @@ export class AudioSourceManager {
   private audioEl: HTMLAudioElement | null = null;
   private mediaElSource: MediaElementAudioSourceNode | null = null;
   private currentFileUrl: string | null = null;
+  private activeBuiltInTrackId: string | null = null;
+  private readonly playedBuiltInIds = new Set<string>();
 
   // Display / Mic capture state
   private rawCaptureStream: MediaStream | null = null;
@@ -328,8 +361,10 @@ export class AudioSourceManager {
 
   stopCurrentSource(notify = true): void {
     if (this.audioEl) {
+      this.audioEl.onended = null;
       this.audioEl.pause();
     }
+    this.activeBuiltInTrackId = null;
     if (this.mediaElSource) {
       try {
         this.mediaElSource.disconnect();
@@ -383,7 +418,8 @@ export class AudioSourceManager {
     url: string,
     kind: 'builtin' | 'file',
     label: string,
-    isObjectUrl: boolean
+    isObjectUrl: boolean,
+    builtInTrackId: string | null = null
   ): Promise<MediaStreamTrack> {
     const ctx = await this.ensureContext();
     this.stopCurrentSource(false);
@@ -394,7 +430,6 @@ export class AudioSourceManager {
 
     if (!this.audioEl) {
       this.audioEl = document.createElement('audio');
-      this.audioEl.loop = true;
       this.audioEl.crossOrigin = 'anonymous';
     }
 
@@ -406,6 +441,8 @@ export class AudioSourceManager {
       this.currentFileUrl = url;
     }
 
+    this.audioEl.loop = kind === 'file';
+    this.audioEl.onended = null;
     this.audioEl.src = url;
     this.audioEl.currentTime = 0;
 
@@ -422,6 +459,22 @@ export class AudioSourceManager {
 
     this.activeKind = kind;
     this.activeLabel = label;
+    this.activeBuiltInTrackId = builtInTrackId;
+
+    if (kind === 'builtin' && builtInTrackId) {
+      this.playedBuiltInIds.add(builtInTrackId);
+      this.audioEl.onended = () => {
+        if (this.activeKind !== 'builtin' || !this.activeBuiltInTrackId) return;
+        const nextTrack = pickNextBuiltInTrack(
+          this.activeBuiltInTrackId,
+          this.playedBuiltInIds
+        );
+        void this.startBuiltInTrack(nextTrack.id, false).catch(() => {
+          // Ignore if playback cannot continue (e.g. context disposed)
+        });
+      };
+    }
+
     const [outboundTrack] = this.streamDest.stream.getAudioTracks();
     this.activeOutboundTrack = outboundTrack ?? null;
     this.callbacks.onTrackChanged?.(this.activeOutboundTrack, this.activeLabel);
@@ -433,11 +486,24 @@ export class AudioSourceManager {
    * - `streamDest` (WebRTC MediaStreamTrack for Guests)
    * - `analysisBus` (Host AnalyserNode for road generation)
    * - `ctx.destination` (Host local monitoring)
+   * Automatically advances to a new song when the current one ends.
    */
-  async startBuiltInTrack(trackId = BUILT_IN_TRACKS[0].id): Promise<MediaStreamTrack> {
+  async startBuiltInTrack(
+    trackId = BUILT_IN_TRACKS[0].id,
+    resetHistory = true
+  ): Promise<MediaStreamTrack> {
     const trackInfo =
       BUILT_IN_TRACKS.find((t) => t.id === trackId) ?? BUILT_IN_TRACKS[0];
-    return this.startAudioElementUrl(trackInfo.url, 'builtin', trackInfo.label, false);
+    if (resetHistory) {
+      this.playedBuiltInIds.clear();
+    }
+    return this.startAudioElementUrl(
+      trackInfo.url,
+      'builtin',
+      trackInfo.label,
+      false,
+      trackInfo.id
+    );
   }
 
   /**

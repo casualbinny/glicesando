@@ -2575,7 +2575,40 @@ canvas {
   }
 
   .skater-roster-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .skater-roster-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  .skater-tile,
+  .skater-tile.lobby-tile {
+    flex: 0 0 74px;
+    min-height: 0;
+    padding: 8px 6px;
+    gap: 4px;
+  }
+
+  .skater-tile-thumb,
+  .skater-tile.compact .skater-tile-thumb {
+    width: 48px;
+    height: 48px;
+  }
+
+  .skater-tile-name {
+    font-size: 10px;
+    line-height: 13px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .mode-card {
@@ -2776,16 +2809,24 @@ canvas {
     min-height: 0;
   }
 
-  /* Compact 4x2 Skater Roster Grid (fits cleanly without scrolling) */
+  /* Single-row 8-column Skater Roster Strip so the 3D skater stays visible below */
   .skater-roster-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(8, minmax(60px, 1fr));
+    gap: 5px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .skater-roster-grid::-webkit-scrollbar {
+    display: none;
   }
 
   .skater-tile,
   .skater-tile.lobby-tile {
+    min-width: 0;
     min-height: 0;
-    padding: 6px 4px;
+    padding: 5px 3px;
     gap: 3px;
   }
 
@@ -2796,19 +2837,41 @@ canvas {
   }
 
   .skater-tile-name {
-    font-size: 10.5px;
-    line-height: 13px;
+    font-size: 9.5px;
+    line-height: 12px;
+    letter-spacing: 0.1px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lobby-tile-top-left {
+    top: 3px;
+    left: 3px;
+    gap: 2px;
   }
 
   .lobby-initial-badge,
   .lobby-status-icon {
-    width: 18px;
-    height: 18px;
-    font-size: 10px;
+    width: 15px;
+    height: 15px;
+    font-size: 9px;
   }
 
   .lobby-status-icon .material-symbols-outlined {
-    font-size: 11px;
+    font-size: 10px;
+  }
+
+  .lobby-kick-icon-btn {
+    top: 3px;
+    right: 3px;
+    width: 18px;
+    height: 18px;
+  }
+
+  .lobby-kick-icon-btn .material-symbols-outlined {
+    font-size: 12px;
   }
 
   .ready-status-bar {

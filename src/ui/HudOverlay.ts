@@ -700,12 +700,12 @@ export class HudOverlay {
     const trackLabel = document.createElement('label');
     trackLabel.className = 'mono-tag muted';
     trackLabel.htmlFor = 'soloTrackSelect';
-    trackLabel.textContent = 'IN-GAME SONG';
+    trackLabel.textContent = 'SELECT INITIAL SONG';
 
     this.soloTrackSelect = new SlateDropdown({
       id: 'soloTrackSelect',
-      ariaLabel: 'In-Game Song',
-      placeholder: 'Select a song...',
+      ariaLabel: 'Select initial song',
+      placeholder: 'Select initial song...',
       initialValue: '',
       options: BUILT_IN_TRACKS.map((track) => ({
         value: track.id,
