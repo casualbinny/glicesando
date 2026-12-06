@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -163,6 +164,13 @@ function bootstrap(): void {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(FOG_COLOR);
   scene.fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
+
+  // Soft wrap-around studio IBL so textured GLB skaters & winter props never look muddy in shadows
+  const pmremGenerator = new THREE.PMREMGenerator(renderer);
+  const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+  scene.environment = envTarget.texture;
+  scene.environmentIntensity = 0.52;
+  pmremGenerator.dispose();
 
   const camera = new THREE.PerspectiveCamera(
     66,

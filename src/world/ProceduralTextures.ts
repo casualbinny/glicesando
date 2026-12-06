@@ -163,14 +163,27 @@ export function createIceSurfaceTexture(kind: IceSurfaceKind): THREE.CanvasTextu
 
 export function createSnowGroundTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(256, 256);
-  ctx.fillStyle = '#d7e6f5';
+  // Crisp powdery snowy white base matching the snow pillows on trees, rocks & lamps
+  ctx.fillStyle = '#f6f9ff';
   ctx.fillRect(0, 0, 256, 256);
 
-  for (let i = 0; i < 1800; i++) {
+  // Soft wind-swept snowdrift ripples
+  for (let i = 0; i < 18; i++) {
+    const y = (i / 18) * 256;
+    const grad = ctx.createLinearGradient(0, y, 0, y + 14);
+    grad.addColorStop(0.0, 'rgba(220, 232, 248, 0.0)');
+    grad.addColorStop(0.5, 'rgba(214, 228, 246, 0.14)');
+    grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, y, 256, 14);
+  }
+
+  // Subtle crystalline snow sparkles
+  for (let i = 0; i < 1600; i++) {
     const x = Math.random() * 256;
     const y = Math.random() * 256;
-    const bright = Math.random() > 0.5;
-    ctx.fillStyle = bright ? 'rgba(255,255,255,0.22)' : 'rgba(155,184,214,0.18)';
+    const bright = Math.random() > 0.35;
+    ctx.fillStyle = bright ? 'rgba(255,255,255,0.45)' : 'rgba(208,224,244,0.14)';
     ctx.fillRect(x, y, 2, 2);
   }
 

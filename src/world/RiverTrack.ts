@@ -13,6 +13,7 @@ import {
 } from './EnvironmentAssets';
 import { RiverSpline, SplineSample } from './RiverSpline';
 import { ProceduralTextureSet } from './ProceduralTextures';
+import { loadInstancedProp, PropAssetId } from './ModelLibrary';
 import { mulberry32 } from './prng';
 
 export interface MoonBoostVisual {
@@ -208,7 +209,7 @@ export class RiverTrack {
   private readonly rightBankGeo: THREE.BufferGeometry;
   private readonly leftBankMesh: THREE.Mesh;
   private readonly rightBankMesh: THREE.Mesh;
-  private readonly bankMat: THREE.MeshStandardMaterial;
+  private readonly bankMat: THREE.MeshPhysicalMaterial;
   private readonly foliageMat: THREE.MeshStandardMaterial;
   private readonly boulderMat: THREE.MeshStandardMaterial;
   private readonly shrubMat: THREE.MeshStandardMaterial;
@@ -224,6 +225,16 @@ export class RiverTrack {
   private readonly shrubMesh: THREE.InstancedMesh;
   private readonly iceShelfMesh: THREE.InstancedMesh;
   private readonly smoothedBandLevels = new Float32Array(7);
+
+  // Textured GLB instanced environment props (loaded asynchronously over procedural fallbacks)
+  private glbTreeMeshes: THREE.InstancedMesh[] = [];
+  private glbRockMeshes: THREE.InstancedMesh[] = [];
+  private glbLogMeshes: THREE.InstancedMesh[] = [];
+  private glbShrubMeshes: THREE.InstancedMesh[] = [];
+  private glbIceShelfMeshes: THREE.InstancedMesh[] = [];
+  private glbLanternMesh: THREE.InstancedMesh | null = null;
+  private lastForestSkaterS = 0;
+  private lastForestChorus = 0;
 
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly sunLight: THREE.DirectionalLight;
@@ -339,6 +350,8 @@ export class RiverTrack {
         uPurpleW: { value: 0 },
         uPinkW: { value: 0 },
         uRainbowW: { value: 0 },
+        uMountainTex: { value: null as THREE.Texture | null },
+        uHasMountainTex: { value: 0 },
       },
       vertexShader: `
         varying vec3 vDir;
@@ -365,6 +378,8 @@ export class RiverTrack {
         uniform float uPurpleW;
         uniform float uPinkW;
         uniform float uRainbowW;
+        uniform sampler2D uMountainTex;
+        uniform float uHasMountainTex;
 
         float hash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -650,36 +665,45 @@ export class RiverTrack {
           }
 
           // ===================================================================
-          // Sharp Faceted Triangular Snow-Capped Alpine Mountain Peaks
+          // Painterly 360° Alpine Mountain Horizon (from reference_assets/mountain.jpg)
           // ===================================================================
-          float triA = 1.0 - abs(fract((az + 3.14159) / 6.28318 * 5.0 + 0.15) * 2.0 - 1.0);
-          float triB = 1.0 - abs(fract((az + 3.14159) / 6.28318 * 11.0 + 0.42) * 2.0 - 1.0);
-          float triC = 1.0 - abs(fract((az + 3.14159) / 6.28318 * 8.0 + 0.71) * 2.0 - 1.0);
-          float farPeak = 0.045 + triA * 0.085 + triB * 0.032;
-          float nearPeak = 0.025 + triC * 0.056 + triB * 0.018;
-
           vec3 snowBlush = mix(vec3(1.0), vec3(1.0, 0.80, 0.91), uPinkW * 0.55);
 
-          if (dir.y < farPeak && dir.y > -0.02) {
-            float facetLit = step(0.5, fract((az + 3.14159) / 6.28318 * 5.0 + 0.15)) * 0.55 + 0.45;
-            float snowCap = smoothstep(farPeak - 0.042, farPeak - 0.010, dir.y);
-            vec3 rockCol = mix(vec3(0.08, 0.14, 0.25), vec3(0.15, 0.25, 0.40), facetLit);
-            vec3 snowCol = mix(vec3(0.48, 0.62, 0.78), vec3(0.84, 0.92, 1.0), facetLit) * snowBlush;
-            vec3 farCol = mix(rockCol, snowCol, snowCap);
-            farCol = mix(horizon, farCol, smoothstep(0.0, 0.045, dir.y));
-            float edge = 1.0 - smoothstep(farPeak - 0.0025, farPeak, dir.y);
-            col = mix(col, farCol, edge);
-          }
-
-          if (dir.y < nearPeak && dir.y > -0.02) {
-            float facetLit2 = step(0.5, fract((az + 3.14159) / 6.28318 * 8.0 + 0.71)) * 0.55 + 0.45;
-            float snowCap2 = smoothstep(nearPeak - 0.028, nearPeak - 0.006, dir.y);
-            vec3 rockCol2 = mix(vec3(0.06, 0.11, 0.20), vec3(0.12, 0.21, 0.34), facetLit2);
-            vec3 snowCol2 = mix(vec3(0.40, 0.54, 0.70), vec3(0.74, 0.85, 0.96), facetLit2) * snowBlush;
-            vec3 nearCol = mix(rockCol2, snowCol2, snowCap2);
-            nearCol = mix(horizon, nearCol, smoothstep(0.0, 0.028, dir.y));
-            float edge2 = 1.0 - smoothstep(nearPeak - 0.002, nearPeak, dir.y);
-            col = mix(col, nearCol, edge2);
+          if (uHasMountainTex > 0.5) {
+            // Map dir.y across [-0.025 .. +0.215] onto the seamless 2048x512 alpine panorama (2x wrap around 360°)
+            // Note: no fract() and mipmaps disabled on uMountainTex to prevent 1px derivative seam lines at ±PI
+            float mBottom = -0.025;
+            float mTop = 0.215;
+            if (dir.y >= mBottom && dir.y <= mTop) {
+              float uM = (az + 3.14159265) / 6.2831853 * 2.0;
+              float vM = clamp((dir.y - mBottom) / (mTop - mBottom), 0.0, 1.0);
+              vec4 mt = texture2D(uMountainTex, vec2(uM, vM));
+              float topFade = smoothstep(mTop, mTop - 0.01, dir.y);
+              float mAlpha = mt.a * topFade;
+              if (mAlpha > 0.01) {
+                // Decode sRGB texture into linear and harmonize with moonlit winter night + combo sky
+                vec3 mLin = pow(mt.rgb, vec3(2.2));
+                vec3 nightTint = mix(vec3(0.42, 0.50, 0.68), vec3(0.76, 0.84, 0.96), smoothstep(0.15, 0.85, mLin.b));
+                vec3 mCol = mLin * nightTint * snowBlush;
+                // Subtle combo/aurora atmospheric tint & moonlight glow near the moon azimuth
+                float moonRim = pow(max(dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(uMoonDir.x, 0.0, uMoonDir.z))), 0.0), 4.0);
+                mCol += vec3(0.10, 0.14, 0.22) * moonRim * smoothstep(0.25, 0.95, vM);
+                mCol = mix(mCol, mCol * (vec3(0.55) + horizon * 2.4), 0.32);
+                // Soft snow-mist transition right at the lowest horizon edge
+                float baseMist = 1.0 - smoothstep(-0.015, 0.032, dir.y);
+                vec3 mistCol = mix(horizon * 1.15, vec3(0.48, 0.58, 0.72), 0.35) * snowBlush;
+                mCol = mix(mCol, mistCol, baseMist * 0.72);
+                col = mix(col, mCol, mAlpha);
+              }
+            }
+          } else {
+            // Smooth layered fallback ridge before texture finishes loading
+            float ridge = 0.04 + 0.065 * fbm(vec2((az + 3.14159) * 1.8, 1.3));
+            if (dir.y < ridge && dir.y > -0.02) {
+              float edge = 1.0 - smoothstep(ridge - 0.003, ridge, dir.y);
+              vec3 fallbackCol = mix(horizon, vec3(0.32, 0.42, 0.58) * snowBlush, smoothstep(0.0, 0.05, dir.y));
+              col = mix(col, fallbackCol, edge);
+            }
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -688,6 +712,28 @@ export class RiverTrack {
     });
     this.skyMesh = new THREE.Mesh(skyGeo, skyMat);
     this.group.add(this.skyMesh);
+
+    // Asynchronously load the seamless panoramic alpine horizon texture
+    if (typeof window !== 'undefined') {
+      const base =
+        typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
+          ? import.meta.env.BASE_URL
+          : '/';
+      const cleanBase = base.endsWith('/') ? base : `${base}/`;
+      new THREE.TextureLoader().load(
+        `${cleanBase}textures/mountains_horizon.webp`,
+        (tex) => {
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.minFilter = THREE.LinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.generateMipmaps = false;
+          tex.needsUpdate = true;
+          skyMat.uniforms.uMountainTex.value = tex;
+          skyMat.uniforms.uHasMountainTex.value = 1.0;
+        }
+      );
+    }
 
     // Clear dark midnight river ice reflecting the night sky (no grid lines, restrained non-blinding glare)
     this.waterGeometry = this.createWaterGeometry();
@@ -888,14 +934,21 @@ export class RiverTrack {
     this.waterMesh.frustumCulled = false;
     this.group.add(this.waterMesh);
 
-    // Snow embankments (left & right) with crisp stylized low-poly facets
+    // Soft powdery snowy-white embankments matching the snow pillows on trees, rocks & lamps
     this.textures.snowTexture.repeat.set(4, 36);
-    this.bankMat = new THREE.MeshStandardMaterial({
+    this.bankMat = new THREE.MeshPhysicalMaterial({
       map: this.textures.snowTexture,
+      color: 0xffffff,
+      emissive: 0xcbdcf2,
+      emissiveIntensity: 0.07,
       vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.02,
-      flatShading: true,
+      roughness: 0.9,
+      metalness: 0.0,
+      sheen: 0.45,
+      sheenRoughness: 0.6,
+      sheenColor: new THREE.Color(0xffffff),
+      envMapIntensity: 0.55,
+      flatShading: false,
     });
 
     this.leftBankGeo = this.createBankGeometry();
@@ -1167,6 +1220,161 @@ export class RiverTrack {
 
     scene.add(this.group);
     this.update(0, 0, 0, new THREE.Vector3(0, 3, 8));
+    this.initGlbEnvironmentProps();
+  }
+
+  private initGlbEnvironmentProps(): void {
+    const treeSpecs: ReadonlyArray<{ id: PropAssetId; height: number }> = [
+      { id: 'tree_1', height: 6.1 },
+      { id: 'tree_2', height: 5.5 },
+      { id: 'tree_3', height: 4.9 },
+    ];
+    void Promise.all(treeSpecs.map((s) => loadInstancedProp(s.id))).then((loaded) => {
+      const meshes: THREE.InstancedMesh[] = [];
+      for (let i = 0; i < loaded.length; i++) {
+        const asset = loaded[i];
+        if (!asset) continue;
+        const geo = asset.geometry.clone();
+        const h = treeSpecs[i].height;
+        geo.scale(h, h, h);
+        const im = new THREE.InstancedMesh(geo, asset.material, MAX_TREES);
+        im.frustumCulled = false;
+        im.count = 0;
+        this.group.add(im);
+        meshes.push(im);
+      }
+      if (meshes.length > 0) {
+        this.glbTreeMeshes = meshes;
+        this.pineFoliageMesh.visible = false;
+        this.pineTrunkMesh.visible = false;
+        this.updateForestInstances(this.lastForestSkaterS, this.lastForestChorus);
+      }
+    });
+
+    const rockSpecs: ReadonlyArray<{ id: PropAssetId; height: number }> = [
+      { id: 'rock_1', height: 1.25 },
+      { id: 'rock_2', height: 1.75 },
+      { id: 'rock_3', height: 1.05 },
+      { id: 'rock_4', height: 1.85 },
+    ];
+    void Promise.all(rockSpecs.map((s) => loadInstancedProp(s.id))).then((loaded) => {
+      const meshes: THREE.InstancedMesh[] = [];
+      for (let i = 0; i < loaded.length; i++) {
+        const asset = loaded[i];
+        if (!asset) continue;
+        const geo = asset.geometry.clone();
+        const h = rockSpecs[i].height;
+        geo.scale(h, h, h);
+        const im = new THREE.InstancedMesh(geo, asset.material, MAX_BOULDERS);
+        im.frustumCulled = false;
+        im.count = 0;
+        this.group.add(im);
+        meshes.push(im);
+      }
+      if (meshes.length > 0) {
+        this.glbRockMeshes = meshes;
+        this.boulderMesh.visible = false;
+        this.updateForestInstances(this.lastForestSkaterS, this.lastForestChorus);
+      }
+    });
+
+    void loadInstancedProp('lamp').then((asset) => {
+      if (!asset) return;
+      const geo = asset.geometry.clone();
+      geo.scale(3.85, 3.85, 3.85);
+      const im = new THREE.InstancedMesh(geo, asset.material, MAX_LANTERNS);
+      im.frustumCulled = false;
+      im.count = 0;
+      this.group.add(im);
+      this.glbLanternMesh = im;
+      this.lanternPostMesh.visible = false;
+
+      // Replace the procedural cylinder globe with a soft glowing core tucked inside the GLB wrought-iron glass
+      const warmCoreGeo = new THREE.SphereGeometry(0.16, 10, 8);
+      warmCoreGeo.scale(0.95, 1.25, 0.95);
+      warmCoreGeo.translate(0, 2.42, 0.62);
+      this.lanternGlowMesh.geometry.dispose();
+      this.lanternGlowMesh.geometry = warmCoreGeo;
+
+      this.updateForestInstances(this.lastForestSkaterS, this.lastForestChorus);
+    });
+
+    const logSpecs: ReadonlyArray<{ id: PropAssetId; height: number }> = [
+      { id: 'log_1', height: 0.95 },
+      { id: 'log_2', height: 0.9 },
+    ];
+    void Promise.all(logSpecs.map((s) => loadInstancedProp(s.id))).then((loaded) => {
+      const meshes: THREE.InstancedMesh[] = [];
+      for (let i = 0; i < loaded.length; i++) {
+        const asset = loaded[i];
+        if (!asset) continue;
+        const geo = asset.geometry.clone();
+        const h = logSpecs[i].height;
+        geo.scale(h, h, h);
+        const im = new THREE.InstancedMesh(geo, asset.material, MAX_LOGS);
+        im.frustumCulled = false;
+        im.count = 0;
+        this.group.add(im);
+        meshes.push(im);
+      }
+      if (meshes.length > 0) {
+        this.glbLogMeshes = meshes;
+        this.fallenLogMesh.visible = false;
+        this.updateForestInstances(this.lastForestSkaterS, this.lastForestChorus);
+      }
+    });
+
+    const shrubSpecs: ReadonlyArray<{ id: PropAssetId; height: number }> = [
+      { id: 'shrub_1', height: 1.15 },
+      { id: 'shrub_2', height: 0.95 },
+      { id: 'shrub_3', height: 0.8 },
+    ];
+    void Promise.all(shrubSpecs.map((s) => loadInstancedProp(s.id))).then((loaded) => {
+      const meshes: THREE.InstancedMesh[] = [];
+      for (let i = 0; i < loaded.length; i++) {
+        const asset = loaded[i];
+        if (!asset) continue;
+        const geo = asset.geometry.clone();
+        const h = shrubSpecs[i].height;
+        geo.scale(h, h, h);
+        const im = new THREE.InstancedMesh(geo, asset.material, MAX_SHRUBS);
+        im.frustumCulled = false;
+        im.count = 0;
+        this.group.add(im);
+        meshes.push(im);
+      }
+      if (meshes.length > 0) {
+        this.glbShrubMeshes = meshes;
+        this.shrubMesh.visible = false;
+        this.updateForestInstances(this.lastForestSkaterS, this.lastForestChorus);
+      }
+    });
+
+    const iceSpecs: ReadonlyArray<{ id: PropAssetId; height: number }> = [
+      { id: 'ice_1', height: 0.85 },
+      { id: 'ice_2', height: 1.0 },
+      { id: 'ice_3', height: 0.92 },
+    ];
+    void Promise.all(iceSpecs.map((s) => loadInstancedProp(s.id))).then((loaded) => {
+      const meshes: THREE.InstancedMesh[] = [];
+      for (let i = 0; i < loaded.length; i++) {
+        const asset = loaded[i];
+        if (!asset) continue;
+        const geo = asset.geometry.clone();
+        const h = iceSpecs[i].height;
+        geo.scale(h, h, h);
+        const im = new THREE.InstancedMesh(geo, asset.material, MAX_ICE_SHELVES);
+        im.frustumCulled = false;
+        im.count = 0;
+        this.group.add(im);
+        meshes.push(im);
+      }
+      if (meshes.length > 0) {
+        this.glbIceShelfMeshes = meshes;
+        this.iceShelfMesh.visible = false;
+        this.updateForestInstances(this.lastForestSkaterS, this.lastForestChorus);
+      }
+    });
   }
 
   private createWaterGeometry(): THREE.BufferGeometry {
@@ -1202,7 +1410,8 @@ export class RiverTrack {
       for (let c = 0; c < BANK_PROFILE_STEPS - 1; c++) {
         const a = r * BANK_PROFILE_STEPS + c;
         const b = (r + 1) * BANK_PROFILE_STEPS + c;
-        indices.push(a, a + 1, b, a + 1, b + 1, b);
+        // Both banks step in -X as c increases while r steps in -Z, so (b - a) x (a+1 - a) = +Y (facing up)
+        indices.push(a, b, a + 1, a + 1, b, b + 1);
       }
     }
 
@@ -1635,28 +1844,27 @@ export class RiverTrack {
           c >= 2 ? 0.35 * Math.sin(0.05 * s + c * 1.4) : 0;
         const y = heights[c] + undulation;
 
-        const shade = THREE.MathUtils.clamp(0.76 + c * 0.04, 0.72, 1.0);
+        const shade = THREE.MathUtils.clamp(0.84 + c * 0.022, 0.82, 0.96);
         const idx = r * BANK_PROFILE_STEPS + c;
 
-        // Left bank goes outward in -R direction; flip vertex order? Keep consistent winding:
-        // Left bank c=0 (inner) -> c=6 (outer left)
+        // Left bank goes outward in -R direction; c=0 (inner) -> c=6 (outer left)
         const lWx = lx - sample.rx * dist;
         const lWz = lz - sample.rz * dist;
         lPos.setXYZ(idx, lWx, y, lWz);
-        lCol.setXYZ(idx, shade * 0.92, shade * 0.96, shade * 1.0);
+        lCol.setXYZ(idx, shade * 0.96, shade * 0.98, shade * 1.0);
         lUv.setXY(idx, c * 0.6, s * 0.08);
 
-        // Right bank c=0 (outer right) -> c=6 (inner) so triangle normals face +Y
+        // Right bank c=0 (outer right) -> c=6 (inner) so winding matches +Y upward normals
         const rc = BANK_PROFILE_STEPS - 1 - c;
         const rDist = hw + offsets[rc];
         const rUndul = rc >= 2 ? 0.35 * Math.sin(0.05 * s + rc * 1.4 + 2.1) : 0;
         const rY = heights[rc] + rUndul;
-        const rShade = THREE.MathUtils.clamp(0.76 + rc * 0.04, 0.72, 1.0);
+        const rShade = THREE.MathUtils.clamp(0.84 + rc * 0.022, 0.82, 0.96);
 
         const rWx = lx + sample.rx * rDist;
         const rWz = lz + sample.rz * rDist;
         rPos.setXYZ(idx, rWx, rY, rWz);
-        rCol.setXYZ(idx, rShade * 0.92, rShade * 0.96, rShade * 1.0);
+        rCol.setXYZ(idx, rShade * 0.96, rShade * 0.98, rShade * 1.0);
         rUv.setXY(idx, rc * 0.6, s * 0.08);
       }
     }
@@ -1675,15 +1883,22 @@ export class RiverTrack {
   }
 
   private updateForestInstances(skaterS: number, chorusFactor: number): void {
+    this.lastForestSkaterS = skaterS;
+    this.lastForestChorus = chorusFactor;
     const startSlot = Math.floor((skaterS - 102) / TREE_SPACING);
     const endSlot = Math.floor((skaterS + 234) / TREE_SPACING);
 
     let treeIdx = 0;
+    const glbTreeCounts = this.glbTreeMeshes.map(() => 0);
     let boulderIdx = 0;
+    const glbRockCounts = this.glbRockMeshes.map(() => 0);
     let lanternIdx = 0;
     let logIdx = 0;
+    const glbLogCounts = this.glbLogMeshes.map(() => 0);
     let shrubIdx = 0;
+    const glbShrubCounts = this.glbShrubMeshes.map(() => 0);
     let iceShelfIdx = 0;
+    const glbIceCounts = this.glbIceShelfMeshes.map(() => 0);
 
     for (let slot = startSlot; slot <= endSlot; slot++) {
       const s = slot * TREE_SPACING;
@@ -1740,9 +1955,29 @@ export class RiverTrack {
           this.scratchScale.set(scaleXZ, scaleY, scaleXZ);
           this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
 
-          this.pineFoliageMesh.setMatrixAt(treeIdx, this.scratchMat);
-          this.pineLightsMesh.setMatrixAt(treeIdx, this.scratchMat);
-          this.pineTrunkMesh.setMatrixAt(treeIdx, this.scratchMat);
+          if (this.glbTreeMeshes.length > 0) {
+            const vIdx =
+              Math.abs(slot * 7 + k * 3 + (side > 0 ? 1 : 0)) %
+              this.glbTreeMeshes.length;
+            this.glbTreeMeshes[vIdx].setMatrixAt(
+              glbTreeCounts[vIdx]++,
+              this.scratchMat
+            );
+            // Match Christmas light spiral scale to the selected tree variant's height & cone width
+            const lightScaleY = vIdx === 0 ? 1.0 : vIdx === 1 ? 0.9 : 0.8;
+            const lightScaleXZ = vIdx === 0 ? 1.04 : vIdx === 1 ? 1.06 : 1.12;
+            this.scratchScale.set(
+              scaleXZ * lightScaleXZ,
+              scaleY * lightScaleY,
+              scaleXZ * lightScaleXZ
+            );
+            this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
+            this.pineLightsMesh.setMatrixAt(treeIdx, this.scratchMat);
+          } else {
+            this.pineFoliageMesh.setMatrixAt(treeIdx, this.scratchMat);
+            this.pineTrunkMesh.setMatrixAt(treeIdx, this.scratchMat);
+            this.pineLightsMesh.setMatrixAt(treeIdx, this.scratchMat);
+          }
           treeIdx++;
         }
 
@@ -1755,16 +1990,31 @@ export class RiverTrack {
           const wz = sample.z + sample.rz * (side * dist);
           const groundY = this.estimateBankHeight(dist - sample.halfWidth);
 
-          this.scratchPos.set(wx, groundY + 0.12, wz);
-          this.scratchEuler.set((bh1 - 0.5) * 0.35, bh2 * Math.PI * 2, (bh2 - 0.5) * 0.35);
+          const rockY = this.glbRockMeshes.length > 0 ? groundY - 0.1 : groundY + 0.12;
+          this.scratchPos.set(wx, rockY, wz);
+          this.scratchEuler.set((bh1 - 0.5) * 0.12, bh2 * Math.PI * 2, (bh2 - 0.5) * 0.12);
           this.scratchQuat.setFromEuler(this.scratchEuler);
-          this.scratchScale.set(
-            0.7 + bh1 * 0.95,
-            0.55 + bh2 * 0.6,
-            0.7 + bh2 * 0.9
-          );
+          if (this.glbRockMeshes.length > 0) {
+            const uniformScale = 0.85 + bh1 * 0.65;
+            this.scratchScale.set(uniformScale, uniformScale, uniformScale);
+          } else {
+            this.scratchScale.set(
+              0.7 + bh1 * 0.95,
+              0.6 + bh2 * 0.55,
+              0.7 + bh2 * 0.9
+            );
+          }
           this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
-          this.boulderMesh.setMatrixAt(boulderIdx, this.scratchMat);
+          if (this.glbRockMeshes.length > 0) {
+            const rIdx =
+              Math.abs(slot * 5 + (side > 0 ? 2 : 0)) % this.glbRockMeshes.length;
+            this.glbRockMeshes[rIdx].setMatrixAt(
+              glbRockCounts[rIdx]++,
+              this.scratchMat
+            );
+          } else {
+            this.boulderMesh.setMatrixAt(boulderIdx, this.scratchMat);
+          }
           boulderIdx++;
         }
 
@@ -1784,7 +2034,11 @@ export class RiverTrack {
           this.scratchQuat.setFromEuler(this.scratchEuler);
           this.scratchScale.set(1.05, 1.05, 1.05);
           this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
-          this.lanternPostMesh.setMatrixAt(lanternIdx, this.scratchMat);
+          if (this.glbLanternMesh) {
+            this.glbLanternMesh.setMatrixAt(lanternIdx, this.scratchMat);
+          } else {
+            this.lanternPostMesh.setMatrixAt(lanternIdx, this.scratchMat);
+          }
           this.lanternGlowMesh.setMatrixAt(lanternIdx, this.scratchMat);
           lanternIdx++;
         }
@@ -1798,13 +2052,19 @@ export class RiverTrack {
           const wz = sample.z + sample.rz * (side * dist);
           const groundY = this.estimateBankHeight(dist - sample.halfWidth);
 
-          this.scratchPos.set(wx, groundY + 0.02, wz);
-          this.scratchEuler.set(0, lh2 * Math.PI * 2, side * -0.14);
+          const logY = this.glbLogMeshes.length > 0 ? groundY - 0.08 : groundY + 0.02;
+          this.scratchPos.set(wx, logY, wz);
+          this.scratchEuler.set(0, lh2 * Math.PI * 2, side * -0.1);
           this.scratchQuat.setFromEuler(this.scratchEuler);
-          const sLog = 0.75 + lh1 * 0.55;
+          const sLog = 0.85 + lh1 * 0.55;
           this.scratchScale.set(sLog, sLog, sLog);
           this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
-          this.fallenLogMesh.setMatrixAt(logIdx, this.scratchMat);
+          if (this.glbLogMeshes.length > 0) {
+            const lIdx = Math.abs(slot * 3 + (side > 0 ? 1 : 0)) % this.glbLogMeshes.length;
+            this.glbLogMeshes[lIdx].setMatrixAt(glbLogCounts[lIdx]++, this.scratchMat);
+          } else {
+            this.fallenLogMesh.setMatrixAt(logIdx, this.scratchMat);
+          }
           logIdx++;
         }
 
@@ -1817,13 +2077,18 @@ export class RiverTrack {
           const wz = sample.z + sample.rz * (side * dist);
           const groundY = this.estimateBankHeight(dist - sample.halfWidth);
 
-          this.scratchPos.set(wx, groundY - 0.05, wz);
+          this.scratchPos.set(wx, groundY - 0.1, wz);
           this.scratchEuler.set(0, sh2 * Math.PI * 2, 0);
           this.scratchQuat.setFromEuler(this.scratchEuler);
-          const sShrub = 0.75 + sh1 * 0.85;
-          this.scratchScale.set(sShrub, sShrub * 0.85, sShrub);
+          const sShrub = 0.8 + sh1 * 0.7;
+          this.scratchScale.set(sShrub, sShrub, sShrub);
           this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
-          this.shrubMesh.setMatrixAt(shrubIdx, this.scratchMat);
+          if (this.glbShrubMeshes.length > 0) {
+            const sIdx = Math.abs(slot * 7 + (side > 0 ? 2 : 0)) % this.glbShrubMeshes.length;
+            this.glbShrubMeshes[sIdx].setMatrixAt(glbShrubCounts[sIdx]++, this.scratchMat);
+          } else {
+            this.shrubMesh.setMatrixAt(shrubIdx, this.scratchMat);
+          }
           shrubIdx++;
         }
 
@@ -1838,36 +2103,96 @@ export class RiverTrack {
           const groundY = this.estimateBankHeight(bankOffset);
           const inwardAngle = Math.atan2(-side * sample.rx, -side * sample.rz);
 
-          this.scratchPos.set(wx, groundY + 0.06, wz);
-          this.scratchEuler.set(0.16, inwardAngle + (ih2 - 0.5) * 0.4, 0, 'YXZ');
+          const iceY = this.glbIceShelfMeshes.length > 0 ? groundY - 0.08 : groundY + 0.06;
+          this.scratchPos.set(wx, iceY, wz);
+          this.scratchEuler.set(
+            this.glbIceShelfMeshes.length > 0 ? 0.06 : 0.16,
+            inwardAngle + (ih2 - 0.5) * 0.45,
+            0,
+            'YXZ'
+          );
           this.scratchQuat.setFromEuler(this.scratchEuler);
-          this.scratchScale.set(0.7 + ih1 * 0.65, 0.9, 0.65 + ih2 * 0.55);
+          if (this.glbIceShelfMeshes.length > 0) {
+            const sIce = 0.85 + ih1 * 0.65;
+            this.scratchScale.set(sIce, sIce, sIce);
+          } else {
+            this.scratchScale.set(0.7 + ih1 * 0.65, 0.9, 0.65 + ih2 * 0.55);
+          }
           this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
-          this.iceShelfMesh.setMatrixAt(iceShelfIdx, this.scratchMat);
+          if (this.glbIceShelfMeshes.length > 0) {
+            const iIdx = Math.abs(slot * 5 + (side > 0 ? 1 : 0)) % this.glbIceShelfMeshes.length;
+            this.glbIceShelfMeshes[iIdx].setMatrixAt(glbIceCounts[iIdx]++, this.scratchMat);
+          } else {
+            this.iceShelfMesh.setMatrixAt(iceShelfIdx, this.scratchMat);
+          }
           iceShelfIdx++;
         }
       }
     }
 
-    this.pineFoliageMesh.count = treeIdx;
+    if (this.glbTreeMeshes.length > 0) {
+      for (let i = 0; i < this.glbTreeMeshes.length; i++) {
+        this.glbTreeMeshes[i].count = glbTreeCounts[i];
+        this.glbTreeMeshes[i].instanceMatrix.needsUpdate = true;
+      }
+    } else {
+      this.pineFoliageMesh.count = treeIdx;
+      this.pineTrunkMesh.count = treeIdx;
+      this.pineFoliageMesh.instanceMatrix.needsUpdate = true;
+      this.pineTrunkMesh.instanceMatrix.needsUpdate = true;
+    }
     this.pineLightsMesh.count = treeIdx;
-    this.pineTrunkMesh.count = treeIdx;
-    this.boulderMesh.count = boulderIdx;
-    this.lanternPostMesh.count = lanternIdx;
-    this.lanternGlowMesh.count = lanternIdx;
-    this.fallenLogMesh.count = logIdx;
-    this.shrubMesh.count = shrubIdx;
-    this.iceShelfMesh.count = iceShelfIdx;
-
-    this.pineFoliageMesh.instanceMatrix.needsUpdate = true;
     this.pineLightsMesh.instanceMatrix.needsUpdate = true;
-    this.pineTrunkMesh.instanceMatrix.needsUpdate = true;
-    this.boulderMesh.instanceMatrix.needsUpdate = true;
-    this.lanternPostMesh.instanceMatrix.needsUpdate = true;
+
+    if (this.glbRockMeshes.length > 0) {
+      for (let i = 0; i < this.glbRockMeshes.length; i++) {
+        this.glbRockMeshes[i].count = glbRockCounts[i];
+        this.glbRockMeshes[i].instanceMatrix.needsUpdate = true;
+      }
+    } else {
+      this.boulderMesh.count = boulderIdx;
+      this.boulderMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.glbLanternMesh) {
+      this.glbLanternMesh.count = lanternIdx;
+      this.glbLanternMesh.instanceMatrix.needsUpdate = true;
+    } else {
+      this.lanternPostMesh.count = lanternIdx;
+      this.lanternPostMesh.instanceMatrix.needsUpdate = true;
+    }
+    this.lanternGlowMesh.count = lanternIdx;
     this.lanternGlowMesh.instanceMatrix.needsUpdate = true;
-    this.fallenLogMesh.instanceMatrix.needsUpdate = true;
-    this.shrubMesh.instanceMatrix.needsUpdate = true;
-    this.iceShelfMesh.instanceMatrix.needsUpdate = true;
+
+    if (this.glbLogMeshes.length > 0) {
+      for (let i = 0; i < this.glbLogMeshes.length; i++) {
+        this.glbLogMeshes[i].count = glbLogCounts[i];
+        this.glbLogMeshes[i].instanceMatrix.needsUpdate = true;
+      }
+    } else {
+      this.fallenLogMesh.count = logIdx;
+      this.fallenLogMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.glbShrubMeshes.length > 0) {
+      for (let i = 0; i < this.glbShrubMeshes.length; i++) {
+        this.glbShrubMeshes[i].count = glbShrubCounts[i];
+        this.glbShrubMeshes[i].instanceMatrix.needsUpdate = true;
+      }
+    } else {
+      this.shrubMesh.count = shrubIdx;
+      this.shrubMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.glbIceShelfMeshes.length > 0) {
+      for (let i = 0; i < this.glbIceShelfMeshes.length; i++) {
+        this.glbIceShelfMeshes[i].count = glbIceCounts[i];
+        this.glbIceShelfMeshes[i].instanceMatrix.needsUpdate = true;
+      }
+    } else {
+      this.iceShelfMesh.count = iceShelfIdx;
+      this.iceShelfMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private estimateBankHeight(offsetFromWater: number): number {

@@ -21,3 +21,8 @@ pnpm-debug.log*
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# In-house asset pipeline & reference files (not part of game deploy)
+raw_models/
+reference_assets/
+scripts/

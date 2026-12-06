@@ -8,6 +8,7 @@ import {
   TUCK_TRAIL_HALF_WIDTH,
 } from '../game/SkaterController';
 import { SharedOrbSpawn } from '../net/protocol';
+import { InstancedPropAsset, loadInstancedProp } from './ModelLibrary';
 import { ProceduralTextureSet } from './ProceduralTextures';
 import { RiverSpline, SplineSample } from './RiverSpline';
 import { FrontTreeAnchor } from './RiverTrack';
@@ -70,10 +71,11 @@ interface TreeCritter {
   popOutDist: number;
   root: THREE.Group;
   body: THREE.Object3D;
-  leftArm: THREE.Object3D;
-  rightArm: THREE.Object3D;
-  leftEar: THREE.Object3D;
-  rightEar: THREE.Object3D;
+  leftArm: THREE.Object3D | null;
+  rightArm: THREE.Object3D | null;
+  leftEar: THREE.Object3D | null;
+  rightEar: THREE.Object3D | null;
+  isGlb: boolean;
   // Pending snowball launch once critter pops out of the tree branches
   thrown: boolean;
   bandIndex: number;
@@ -359,6 +361,7 @@ export class IceGenerator {
   private readonly critterEyeGeo = new THREE.SphereGeometry(0.048, 6, 6);
   private readonly critterCheekGeo = new THREE.SphereGeometry(0.055, 6, 6);
   private readonly critterScarfGeo = new THREE.TorusGeometry(0.26, 0.065, 6, 12);
+  private squirrelAsset: InstancedPropAsset | null = null;
 
   private readonly critterFurMat = new THREE.MeshStandardMaterial({
     color: 0xf4f9ff,
@@ -549,6 +552,13 @@ export class IceGenerator {
     this.group.add(flamePoints);
 
     scene.add(this.group);
+
+    // Preload textured squirrel GLB for the snowball-throwing tree critter
+    void loadInstancedProp('squirrel').then((asset) => {
+      if (asset) {
+        this.squirrelAsset = asset;
+      }
+    });
   }
 
   reset(): void {
@@ -1099,55 +1109,73 @@ export class IceGenerator {
     // Start hidden tucked inside the pine tree's snowy branches (z = 0)
     bodyGroup.scale.setScalar(0.15);
 
-    const bodyMesh = new THREE.Mesh(this.critterBodyGeo, this.critterFurMat);
-    bodyMesh.position.y = 0.36;
-    bodyMesh.scale.set(1.0, 1.08, 0.95);
-    bodyGroup.add(bodyMesh);
+    let leftArm: THREE.Object3D | null = null;
+    let rightArm: THREE.Object3D | null = null;
+    let leftEar: THREE.Object3D | null = null;
+    let rightEar: THREE.Object3D | null = null;
+    let isGlb = false;
 
-    const headMesh = new THREE.Mesh(this.critterHeadGeo, this.critterFurMat);
-    headMesh.position.set(0, 0.85, 0.05);
-    bodyGroup.add(headMesh);
+    if (this.squirrelAsset) {
+      isGlb = true;
+      const squirrelMesh = new THREE.Mesh(
+        this.squirrelAsset.geometry,
+        this.squirrelAsset.material
+      );
+      // Squirrel GLB faces -Z; rotate PI so it faces +Z (inward toward the skater on the river)
+      squirrelMesh.rotation.y = Math.PI;
+      squirrelMesh.scale.setScalar(1.42);
+      bodyGroup.add(squirrelMesh);
+    } else {
+      const bodyMesh = new THREE.Mesh(this.critterBodyGeo, this.critterFurMat);
+      bodyMesh.position.y = 0.36;
+      bodyMesh.scale.set(1.0, 1.08, 0.95);
+      bodyGroup.add(bodyMesh);
 
-    // Cute perked arctic bunny/fox ears
-    const leftEar = new THREE.Mesh(this.critterEarGeo, this.critterFurMat);
-    leftEar.position.set(-0.15, 1.22, 0.02);
-    leftEar.rotation.z = 0.22;
-    const rightEar = new THREE.Mesh(this.critterEarGeo, this.critterFurMat);
-    rightEar.position.set(0.15, 1.22, 0.02);
-    rightEar.rotation.z = -0.22;
+      const headMesh = new THREE.Mesh(this.critterHeadGeo, this.critterFurMat);
+      headMesh.position.set(0, 0.85, 0.05);
+      bodyGroup.add(headMesh);
 
-    const leftInner = new THREE.Mesh(this.critterEarGeo, this.critterInnerEarMat);
-    leftInner.scale.set(0.55, 0.7, 0.55);
-    leftInner.position.set(0, -0.02, 0.04);
-    leftEar.add(leftInner);
-    const rightInner = new THREE.Mesh(this.critterEarGeo, this.critterInnerEarMat);
-    rightInner.scale.set(0.55, 0.7, 0.55);
-    rightInner.position.set(0, -0.02, 0.04);
-    rightEar.add(rightInner);
-    bodyGroup.add(leftEar, rightEar);
+      // Cute perked arctic bunny/fox ears
+      leftEar = new THREE.Mesh(this.critterEarGeo, this.critterFurMat);
+      leftEar.position.set(-0.15, 1.22, 0.02);
+      leftEar.rotation.z = 0.22;
+      rightEar = new THREE.Mesh(this.critterEarGeo, this.critterFurMat);
+      rightEar.position.set(0.15, 1.22, 0.02);
+      rightEar.rotation.z = -0.22;
 
-    // Shiny eyes & rosy cheeks
-    for (const ex of [-0.11, 0.11]) {
-      const eye = new THREE.Mesh(this.critterEyeGeo, this.critterEyeMat);
-      eye.position.set(ex, 0.9, 0.32);
-      bodyGroup.add(eye);
+      const leftInner = new THREE.Mesh(this.critterEarGeo, this.critterInnerEarMat);
+      leftInner.scale.set(0.55, 0.7, 0.55);
+      leftInner.position.set(0, -0.02, 0.04);
+      leftEar.add(leftInner);
+      const rightInner = new THREE.Mesh(this.critterEarGeo, this.critterInnerEarMat);
+      rightInner.scale.set(0.55, 0.7, 0.55);
+      rightInner.position.set(0, -0.02, 0.04);
+      rightEar.add(rightInner);
+      bodyGroup.add(leftEar, rightEar);
 
-      const cheek = new THREE.Mesh(this.critterCheekGeo, this.critterCheekMat);
-      cheek.position.set(ex * 1.45, 0.8, 0.29);
-      bodyGroup.add(cheek);
+      // Shiny eyes & rosy cheeks
+      for (const ex of [-0.11, 0.11]) {
+        const eye = new THREE.Mesh(this.critterEyeGeo, this.critterEyeMat);
+        eye.position.set(ex, 0.9, 0.32);
+        bodyGroup.add(eye);
+
+        const cheek = new THREE.Mesh(this.critterCheekGeo, this.critterCheekMat);
+        cheek.position.set(ex * 1.45, 0.8, 0.29);
+        bodyGroup.add(cheek);
+      }
+
+      // Cozy scarf hinting at the orb color
+      const scarf = new THREE.Mesh(this.critterScarfGeo, this.scarfMats[bandIndex]);
+      scarf.position.set(0, 0.64, 0.04);
+      bodyGroup.add(scarf);
+
+      // Throwing paws
+      leftArm = new THREE.Mesh(this.critterArmGeo, this.critterFurMat);
+      leftArm.position.set(-0.4, 0.62, 0.08);
+      rightArm = new THREE.Mesh(this.critterArmGeo, this.critterFurMat);
+      rightArm.position.set(0.4, 0.62, 0.08);
+      bodyGroup.add(leftArm, rightArm);
     }
-
-    // Cozy scarf hinting at the orb color
-    const scarf = new THREE.Mesh(this.critterScarfGeo, this.scarfMats[bandIndex]);
-    scarf.position.set(0, 0.64, 0.04);
-    bodyGroup.add(scarf);
-
-    // Throwing paws
-    const leftArm = new THREE.Mesh(this.critterArmGeo, this.critterFurMat);
-    leftArm.position.set(-0.4, 0.62, 0.08);
-    const rightArm = new THREE.Mesh(this.critterArmGeo, this.critterFurMat);
-    rightArm.position.set(0.4, 0.62, 0.08);
-    bodyGroup.add(leftArm, rightArm);
 
     root.add(bodyGroup);
     this.group.add(root);
@@ -1176,6 +1204,7 @@ export class IceGenerator {
       rightArm,
       leftEar,
       rightEar,
+      isGlb,
       thrown: false,
       bandIndex,
       launchWorldX,
@@ -1224,8 +1253,14 @@ export class IceGenerator {
         c.body.position.z = easeOut * c.popOutDist;
         c.body.position.y = Math.sin(t * Math.PI) * 0.25;
         c.body.scale.setScalar(0.2 + 0.8 * easeOut);
-        c.leftArm.rotation.x = -2.2 * easeOut;
-        c.rightArm.rotation.x = -2.2 * easeOut;
+        if (c.isGlb) {
+          // Wind-up lean back before hurling the snow orb
+          c.body.rotation.x = -0.22 * easeOut;
+          c.body.rotation.z = 0;
+        } else if (c.leftArm && c.rightArm) {
+          c.leftArm.rotation.x = -2.2 * easeOut;
+          c.rightArm.rotation.x = -2.2 * easeOut;
+        }
       } else if (c.age < CRITTER_POP_SEC + 0.22) {
         // Launch snow orb right at pop-out peak & follow through
         if (!c.thrown) {
@@ -1236,25 +1271,32 @@ export class IceGenerator {
         const swing = Math.cos(t * Math.PI * 0.5);
         c.body.position.z = c.popOutDist;
         c.body.scale.setScalar(1.0);
-        c.body.rotation.x = 0.28 * swing;
-        c.leftArm.rotation.x = -2.2 * swing + 0.4;
-        c.rightArm.rotation.x = -2.2 * swing + 0.4;
+        c.body.rotation.x = 0.34 * swing;
+        if (!c.isGlb && c.leftArm && c.rightArm) {
+          c.leftArm.rotation.x = -2.2 * swing + 0.4;
+          c.rightArm.rotation.x = -2.2 * swing + 0.4;
+        }
       } else if (c.age < 1.15) {
-        // Playful little peek & ear wiggle on the tree branch
+        // Playful little peek & happy wiggle on the tree branch
         const wave = Math.sin(c.age * 9.0);
         c.body.position.z = c.popOutDist;
-        c.body.position.y = Math.abs(Math.sin(c.age * 5.5)) * 0.1;
+        c.body.position.y = Math.abs(Math.sin(c.age * 5.5)) * 0.12;
         c.body.rotation.x = 0;
         c.body.scale.setScalar(1.0);
-        c.leftArm.rotation.x = -0.35;
-        c.rightArm.rotation.x = -1.7 + wave * 0.35;
-        c.leftEar.rotation.z = 0.22 + wave * 0.08;
-        c.rightEar.rotation.z = -0.22 - wave * 0.08;
+        if (c.isGlb) {
+          c.body.rotation.z = wave * 0.14;
+        } else if (c.leftArm && c.rightArm && c.leftEar && c.rightEar) {
+          c.leftArm.rotation.x = -0.35;
+          c.rightArm.rotation.x = -1.7 + wave * 0.35;
+          c.leftEar.rotation.z = 0.22 + wave * 0.08;
+          c.rightEar.rotation.z = -0.22 - wave * 0.08;
+        }
       } else if (c.age < 1.48) {
         // Duck playfully back into the pine tree foliage
         const t = (c.age - 1.15) / 0.33;
         const easeIn = t * t;
         c.body.position.z = c.popOutDist * (1 - easeIn);
+        c.body.rotation.z = 0;
         c.body.scale.setScalar(Math.max(0.05, 1 - easeIn * 0.92));
       } else {
         this.group.remove(c.root);

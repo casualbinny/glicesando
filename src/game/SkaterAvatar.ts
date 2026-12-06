@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RAINBOW_BANDS } from '../audio/BandPalette';
+import { loadSkaterModel } from '../world/ModelLibrary';
 import { BladeWorldPositions } from '../world/WakeMesh';
 import { SplineSample } from '../world/RiverSpline';
 import { REGULAR_STANCE_HALF_WIDTH, SkaterState } from './SkaterController';
@@ -142,6 +143,9 @@ export class SkaterAvatar {
   private leftFootRig: THREE.Group | null = null;
   private rightFootRig: THREE.Group | null = null;
   private headGroup: THREE.Object3D | null = null;
+  private glbBodyPivot: THREE.Group | null = null;
+  private glbMaterials: THREE.MeshPhysicalMaterial[] = [];
+  private modelLoadVersion = 0;
   private animalKind: AnimalKind = 'penguin';
 
   // Trick aura (single-color ring + 7-color ultimate prism vortex)
@@ -560,6 +564,7 @@ export class SkaterAvatar {
 
   setAnimal(kind: AnimalKind): void {
     this.animalKind = kind;
+    const loadVersion = ++this.modelLoadVersion;
     this.disposeCurrentModel();
     this.modelHost.clear();
     this.scarfRibbons = [];
@@ -569,6 +574,8 @@ export class SkaterAvatar {
     this.leftFootRig = null;
     this.rightFootRig = null;
     this.headGroup = null;
+    this.glbBodyPivot = null;
+    this.glbMaterials = [];
 
     this.applyScarfTheme(kind);
 
@@ -598,12 +605,89 @@ export class SkaterAvatar {
         this.buildArcticOwl();
         break;
     }
+
+    // Asynchronously upgrade to the high-craft textured GLB model when available
+    void loadSkaterModel(kind).then((glb) => {
+      if (!glb || this.modelLoadVersion !== loadVersion) {
+        if (glb) {
+          glb.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh) {
+              const m = (obj as THREE.Mesh).material;
+              if (Array.isArray(m)) m.forEach((x) => x.dispose());
+              else m?.dispose();
+            }
+          });
+        }
+        return;
+      }
+      this.mountGlbSkater(kind, glb);
+    });
+  }
+
+  private mountGlbSkater(kind: AnimalKind, glb: THREE.Group): void {
+    this.disposeCurrentModel();
+    this.modelHost.clear();
+    this.scarfRibbons = [];
+    this.tailPivot = null;
+    this.leftWingPivot = null;
+    this.rightWingPivot = null;
+    this.headGroup = null;
+    this.glbMaterials = [];
+
+    const hasBuiltInSkates = kind === 'seal';
+    if (hasBuiltInSkates) {
+      // Seal GLB already wears laced ice skates; attach invisible blade trackers for WakeMesh
+      const leftRig = new THREE.Group();
+      leftRig.position.set(-REGULAR_STANCE_HALF_WIDTH, 0, 0);
+      const rightRig = new THREE.Group();
+      rightRig.position.set(REGULAR_STANCE_HALF_WIDTH, 0, 0);
+      this.modelHost.add(leftRig, rightRig);
+      this.leftFootRig = leftRig;
+      this.rightFootRig = rightRig;
+    } else {
+      this.addCurvedSkates(0.66, false);
+    }
+
+    const scaleByKind: Record<AnimalKind, number> = {
+      penguin: 1.54,
+      polar_bear: 1.62,
+      seal: 1.46,
+      reindeer: 1.68,
+      arctic_fox: 1.62,
+      arctic_wolf: 1.56,
+      arctic_bunny: 1.72,
+      arctic_owl: 1.5,
+    };
+
+    const pivot = new THREE.Group();
+    pivot.position.set(0, hasBuiltInSkates ? 0.01 : 0.11, 0);
+    const s = scaleByKind[kind];
+    glb.scale.setScalar(s);
+    pivot.add(glb);
+    this.modelHost.add(pivot);
+    this.glbBodyPivot = pivot;
+
+    glb.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mat = (obj as THREE.Mesh).material;
+        const list = Array.isArray(mat) ? mat : [mat];
+        for (const m of list) {
+          if (m instanceof THREE.MeshPhysicalMaterial) {
+            this.glbMaterials.push(m);
+          }
+        }
+      }
+    });
   }
 
   private disposeCurrentModel(): void {
     for (const r of this.scarfRibbons) {
       r.geo.dispose();
     }
+    for (const m of this.glbMaterials) {
+      m.dispose();
+    }
+    this.glbMaterials = [];
   }
 
   /**
@@ -2336,9 +2420,37 @@ export class SkaterAvatar {
       const col = this.resolveComboColor(state);
       this.matScarf.emissive.copy(col);
       this.matScarf.emissiveIntensity = 0.46;
+      for (const m of this.glbMaterials) {
+        m.emissive.copy(col);
+        m.emissiveIntensity = 0.14;
+        m.sheenColor.copy(col);
+        m.sheen = 0.9;
+      }
     } else {
       this.matScarf.emissive.setHex(this.accentEmissiveHex);
       this.matScarf.emissiveIntensity = 0.24;
+      for (const m of this.glbMaterials) {
+        m.emissive.setHex(0x000000);
+        m.emissiveIntensity = 0;
+        m.sheenColor.setHex(0xd8f0ff);
+        m.sheen = 0.62;
+      }
+    }
+
+    // Lively squash-and-stretch, skating stride sway & crouch on textured GLB skaters
+    if (this.glbBodyPivot) {
+      const speedNorm = THREE.MathUtils.clamp(state.speed / 28, 0, 1.3);
+      const stride = Math.sin(t * (5.2 + speedNorm * 4.0));
+      const squashY = state.tucking
+        ? 0.9
+        : 1.0 + Math.abs(stride) * 0.025 * speedNorm;
+      const squashXZ = state.tucking ? 1.06 : 1.0 / Math.sqrt(squashY);
+      this.glbBodyPivot.scale.set(squashXZ, squashY, squashXZ);
+      this.glbBodyPivot.rotation.set(
+        state.tucking ? -0.14 : -0.04 * speedNorm,
+        THREE.MathUtils.clamp(-state.lateralVel * 0.022, -0.22, 0.22),
+        stride * 0.045 * speedNorm
+      );
     }
 
     // Slipstream shoulder ribbons
