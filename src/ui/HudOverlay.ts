@@ -3,7 +3,10 @@ import { RAINBOW_BANDS } from '../audio/BandPalette';
 import { ANIMAL_OPTIONS, AnimalKind } from '../game/SkaterAvatar';
 import { MAX_COMBO_LEVEL, SkaterState } from '../game/SkaterController';
 import { validateStreamUrl } from '../net/protocol';
-import { createAnimalPortraitElement } from './AnimalAvatars';
+import {
+  createAnimalPortraitElement,
+  createModeThumbElement,
+} from './AnimalAvatars';
 import { SlateDropdown } from './SlateDropdown';
 
 function resolveKofiUrl(): string | null {
@@ -454,7 +457,7 @@ export class HudOverlay {
     soloLeft.className = 'mode-card-left';
     const soloThumb = document.createElement('div');
     soloThumb.className = 'mode-card-thumb';
-    soloThumb.append(createAnimalPortraitElement('penguin', 'Penguin skater'));
+    soloThumb.append(createModeThumbElement('solo', 'Solo mode skater'));
     const soloMeta = document.createElement('div');
     soloMeta.className = 'mode-card-meta';
     const soloTag = document.createElement('span');
@@ -487,7 +490,7 @@ export class HudOverlay {
     partyLeft.className = 'mode-card-left';
     const partyThumb = document.createElement('div');
     partyThumb.className = 'mode-card-thumb';
-    partyThumb.append(createAnimalPortraitElement('polar_bear', 'Polar bear skater'));
+    partyThumb.append(createModeThumbElement('party', 'Party mode skaters'));
     const partyMeta = document.createElement('div');
     partyMeta.className = 'mode-card-meta';
     const partyTag = document.createElement('span');

@@ -14,6 +14,35 @@ export const ANIMAL_PORTRAIT_URLS: Record<AnimalKind, string> = {
   arctic_owl: '/skaters/arctic_owl.jpg',
 };
 
+export const MODE_THUMB_URLS = {
+  solo: '/modes/solo.jpg',
+  party: '/modes/party.jpg',
+} as const;
+
+export function createModeThumbElement(
+  mode: keyof typeof MODE_THUMB_URLS,
+  alt: string
+): HTMLElement {
+  const img = document.createElement('img');
+  img.src = MODE_THUMB_URLS[mode];
+  img.alt = alt;
+  img.decoding = 'async';
+  img.draggable = false;
+  img.className = 'skater-portrait-img';
+  img.addEventListener(
+    'error',
+    () => {
+      const parent = img.parentElement;
+      if (parent) {
+        const fallbackKind: AnimalKind = mode === 'solo' ? 'penguin' : 'polar_bear';
+        parent.innerHTML = ANIMAL_PORTRAIT_SVGS[fallbackKind];
+      }
+    },
+    { once: true }
+  );
+  return img;
+}
+
 /**
  * Creates a portrait <img> element for the given animal skater with automatic
  * fallback to the inline SVG portrait if the image fails to load.
