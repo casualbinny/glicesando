@@ -1,0 +1,310 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Glicesando — Home</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#BC0B3B',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#FF516A',
+        'on-primary-container': '#45000F',
+        'secondary': '#7BD1FA',
+        'on-secondary': '#003547',
+        'secondary-container': '#005B78',
+        'on-secondary-container': '#E1F3FF',
+        'tertiary': '#64DCA0',
+        'on-tertiary': '#003822',
+        'tertiary-container': '#005233',
+        'on-tertiary-container': '#C0FFD8',
+        'error': '#FFB4AB',
+        'on-error': '#690005',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+        'background': '#111318',
+        'on-background': '#E2E2E9',
+        'surface': '#111318',
+        'surface-container-lowest': '#0C0E13',
+        'surface-container-low': '#1A1B21',
+        'surface-container': '#1E2025',
+        'surface-container-high': '#282A2F',
+        'surface-container-highest': '#33353A',
+        'on-surface': '#E2E2E9',
+        'on-surface-variant': '#AAABB2',
+        'outline': '#5D5E64',
+        'outline-variant': '#2E3036',
+        'ice-rim': '#3E9AC1',
+        'scrim': '#0C0E13',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Chakra Petch"', 'sans-serif'],
+        'headline': ['"Chakra Petch"', 'sans-serif'],
+        'title': ['"Chakra Petch"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['56px', { lineHeight: '60px', letterSpacing: '-1px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-lg': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.5px', fontWeight: '700' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '700' }],
+        'mono-lg': ['18px', { lineHeight: '24px', letterSpacing: '1px', fontWeight: '700' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,600;0,700;1,700&amp;family=JetBrains+Mono:wght@700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    @keyframes eqPulse {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+    .eq-bar {
+      transform-origin: bottom;
+      animation: eqPulse 0.9s ease-in-out infinite;
+    }
+    .eq-paused .eq-bar {
+      animation: none;
+      transform: scaleY(0.25);
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+
+  <!-- Full-bleed Winter Stage -->
+  <div class="relative min-h-[1024px] w-full flex flex-col justify-between overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- 3D Winter Track Backdrop + Directional Scrim -->
+    <div class="absolute inset-0 z-0 pointer-events-none" aria-hidden="true">
+      <img src="https://lh3.googleusercontent.com/aida/ALJJyrBiu4P7WbzRIirl1EgwZuBPsRzHXq1stQTGjehMs68jGGHevu02mzxo3Hszhcf9TWsd9HsDmALC_IgHRAHfPdV0pmgZK1B7HVxwmDr-cm7cFh4-GFWUMH3_-3ZDnz-QQePKCaS5hfs__ikJ2bEvGX_SgxExDV09Me9dATAn4WkvMEjAcY-nDMD_pA01iUyu0jsMk-GY5Ar0vqKQ3p7Ixcg7rB685SneNgUXeVW74c6M52zs3Rs1_j9euj7EgA" alt="Moonlit frozen river racing track with glowing pine trees" class="w-full h-full object-cover object-center">
+      <div class="absolute inset-0 bg-gradient-to-b from-scrim/65 via-scrim/35 to-scrim/90"></div>
+    </div>
+
+    <!-- Top Game Bar -->
+    <header class="relative z-10 w-full max-w-6xl mx-auto px-page-margin pt-gutter-lg pb-gutter-md flex items-center justify-between gap-gutter-md">
+      <!-- Compact Ice Crest -->
+      <div class="flex items-center">
+        <div class="w-10 h-10 rounded bg-surface-container border border-ice-rim flex items-center justify-center text-secondary">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M3 16.5C7 16.5 9.5 11 13.5 11C16.5 11 18 14 21 14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path>
+            <path d="M4 19.5H19.5C20.6 19.5 21.5 18.6 21.5 17.5" stroke="#FF516A" stroke-width="2.2" stroke-linecap="round"></path>
+            <circle cx="13.5" cy="7" r="2" fill="currentColor"></circle>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Minimal Utility Controls -->
+      <div class="flex items-center gap-gutter-sm">
+        <button id="audioToggleBtn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle menu audio" aria-pressed="true" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md h-10 rounded-full bg-surface-container-low border border-outline-variant hover:border-ice-rim text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary">
+          <span id="eqBars" class="flex items-end gap-0.5 h-3.5" aria-hidden="true">
+            <span class="eq-bar w-0.5 h-full bg-secondary rounded-full" style="animation-delay: 0ms;"></span>
+            <span class="eq-bar w-0.5 h-full bg-secondary rounded-full" style="animation-delay: 180ms;"></span>
+            <span class="eq-bar w-0.5 h-full bg-primary-container rounded-full" style="animation-delay: 340ms;"></span>
+            <span class="eq-bar w-0.5 h-full bg-secondary rounded-full" style="animation-delay: 120ms;"></span>
+          </span>
+          <span id="audioLabel" class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Audio</span>
+        </button>
+
+        <button id="howToPlayBtn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="How to play" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-container-low text-on-surface border border-outline-variant hover:border-ice-rim hover:text-secondary transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">help</span>
+        </button>
+
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open game settings" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-container-low text-on-surface border border-outline-variant hover:border-ice-rim hover:text-secondary transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">tune</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Center Stage: Kinetic Game Title + Minimal Mode Plates -->
+    <main class="relative z-10 w-full max-w-5xl mx-auto px-page-margin py-gutter-lg flex flex-col gap-gutter-xl my-auto">
+
+      <!-- Game Logo Lockup -->
+      <section class="flex flex-col items-start gap-gutter-sm">
+        <!-- COMPONENT: typography-display -->
+        <h1 data-component-id="typography-display" data-component-type="typography" data-component-variant="display" data-design-text-token="display-lg" class="font-display italic uppercase text-display-lg-mobile md:text-display-lg text-on-surface tracking-tight">
+          GLICESANDO
+        </h1>
+        <!-- Ice Blade Speed Slash -->
+        <div class="flex items-center gap-gutter-sm" aria-hidden="true">
+          <span class="h-1 w-24 rounded-full bg-primary-container"></span>
+          <span class="h-1 w-10 rounded-full bg-secondary"></span>
+          <span class="h-1 w-3 rounded-full bg-on-surface"></span>
+        </div>
+      </section>
+
+      <!-- Two Punchy Arcade Mode Plates -->
+      <section aria-label="Game Modes" class="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg items-stretch">
+
+        <!-- Mode 1: Solo -->
+        <!-- COMPONENT: card-action -->
+        <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="h-full bg-surface-container border border-outline-variant border-t-4 border-t-primary-container rounded-md p-gutter-lg flex items-center justify-between gap-gutter-lg hover:border-primary-container transition-colors duration-state-change ease-state-change">
+          <div class="flex items-center gap-gutter-md">
+            <div class="w-20 h-20 rounded bg-surface-container-lowest border border-outline-variant overflow-hidden shrink-0">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrCC49RlpHo7hAURlcE_KNm65c1aUQ3hOvNWKeer3KwZy2CANuO7qCxEFP6UwK3YghPC6i2TklXaUhn8DsmNO3bfZuSGn-llpwsXjKE62Ty1EXBfWkGNgPGA4_zLxRwqBHyVl27gUHio1gtSlyVGofvk8TCtwYpcAspj528wpKctM2i1utqCxs9Kceto_ltyIWY6omBYOxO3uk6_hZWMncXG2yA58TW0lI0Y081EL-aTwRBmLJIBvZIfRg" alt="Penguin skater" class="w-full h-full object-cover">
+            </div>
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-mono text-mono-sm uppercase text-primary-container" data-design-text-token="mono-sm">1P · LOCAL / TAB</span>
+              <h2 class="font-headline italic uppercase text-headline-lg text-on-surface" data-design-text-token="headline-lg">SOLO</h2>
+            </div>
+          </div>
+
+          <!-- COMPONENT: button-with-icon -->
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="shrink-0 inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-3 rounded-full bg-primary text-on-primary border-b-4 border-on-primary-container hover:bg-primary-container hover:text-on-primary-container active:translate-y-0.5 active:border-b-2 transition-transform duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">play_arrow</span>
+            <span class="font-label text-label-lg uppercase" data-design-text-token="label-lg">Play</span>
+          </button>
+        </article>
+
+        <!-- Mode 2: Party -->
+        <!-- COMPONENT: card-action -->
+        <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="h-full bg-surface-container border border-outline-variant border-t-4 border-t-ice-rim rounded-md p-gutter-lg flex items-center justify-between gap-gutter-lg hover:border-secondary transition-colors duration-state-change ease-state-change">
+          <div class="flex items-center gap-gutter-md">
+            <div class="w-20 h-20 rounded bg-surface-container-lowest border border-outline-variant overflow-hidden shrink-0">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrDoQVT9FMsPqnnjzA9DCRqk1R13ImLVzHKkS5GMh6iAsHexKmwxNNP4IyLh0PfefbcAvQkZQVWIN0sLPqS6n8THMuqZNeiIUn_gmkK0iagxkHq1fBFwUMFWBLM0dFmqAKCCPG0XRrSCKk_4U9nnZor64E5BotzJ5AwboFkuwFDiarVrZBaHWQj4M2T1oQ-Gll_7tp_zkHLaSwlYRvcjvSOQpXJ6dyr1fdm-Uuu5UUABVtRgjLWfVRHZExl-wA" alt="Polar bear skater" class="w-full h-full object-cover">
+            </div>
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-mono text-mono-sm uppercase text-secondary" data-design-text-token="mono-sm">2–8P · STREAM SYNC</span>
+              <h2 class="font-headline italic uppercase text-headline-lg text-on-surface" data-design-text-token="headline-lg">PARTY</h2>
+            </div>
+          </div>
+
+          <!-- COMPONENT: button-secondary -->
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="shrink-0 inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-3 rounded-full bg-secondary text-on-secondary border-b-4 border-secondary-container hover:bg-on-secondary-container active:translate-y-0.5 active:border-b-2 transition-transform duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">groups</span>
+            <span class="font-label text-label-lg uppercase" data-design-text-token="label-lg">Join</span>
+          </button>
+        </article>
+
+      </section>
+
+      <!-- Collapsible Quick Guide (hidden by default) -->
+      <section id="howToPlayPanel" hidden class="bg-surface-container-low border border-ice-rim rounded-md px-gutter-lg py-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-md">
+          <p class="font-body text-body-md text-on-surface" data-design-text-token="body-md">
+            Hit glowing beat orbs synced to your music to charge combos and push past 40 MPH.
+          </p>
+          <button id="closeHowToBtn" type="button" aria-label="Close guide" class="text-on-surface-variant hover:text-on-surface shrink-0">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">close</span>
+          </button>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Compact Keycap Bar -->
+    <footer class="relative z-10 w-full max-w-5xl mx-auto px-page-margin pb-gutter-lg pt-gutter-md">
+      <div class="flex flex-wrap items-center justify-between gap-gutter-md px-gutter-md py-gutter-sm rounded-full bg-surface-container-low/90 border border-outline-variant">
+        <div class="flex flex-wrap items-center gap-gutter-lg">
+          <div class="flex items-center gap-gutter-xs">
+            <kbd class="px-2 py-0.5 rounded-sm bg-surface-container-highest border border-outline-variant font-mono text-mono-sm text-on-surface">A / D</kbd>
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Steer</span>
+          </div>
+          <div class="flex items-center gap-gutter-xs">
+            <kbd class="px-2 py-0.5 rounded-sm bg-surface-container-highest border border-outline-variant font-mono text-mono-sm text-on-surface">S</kbd>
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Glide</span>
+          </div>
+          <div class="flex items-center gap-gutter-xs">
+            <kbd class="px-2 py-0.5 rounded-sm bg-surface-container-highest border border-outline-variant font-mono text-mono-sm text-on-surface">Space</kbd>
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Look Back</span>
+          </div>
+          <div class="flex items-center gap-gutter-xs">
+            <kbd class="px-2 py-0.5 rounded-sm bg-surface-container-highest border border-outline-variant font-mono text-mono-sm text-on-surface">F</kbd>
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Fullscreen</span>
+          </div>
+        </div>
+        <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">ESC · MENU</span>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      const audioBtn = document.getElementById('audioToggleBtn');
+      const eqBars = document.getElementById('eqBars');
+      const audioLabel = document.getElementById('audioLabel');
+      if (audioBtn && eqBars && audioLabel) {
+        audioBtn.addEventListener('click', function () {
+          const isOn = audioBtn.getAttribute('aria-pressed') === 'true';
+          audioBtn.setAttribute('aria-pressed', String(!isOn));
+          eqBars.classList.toggle('eq-paused', isOn);
+          audioLabel.textContent = isOn ? 'Muted' : 'Audio';
+        });
+      }
+
+      const howBtn = document.getElementById('howToPlayBtn');
+      const howPanel = document.getElementById('howToPlayPanel');
+      const closeHowBtn = document.getElementById('closeHowToBtn');
+      if (howBtn && howPanel) {
+        howBtn.addEventListener('click', function () {
+          howPanel.hidden = !howPanel.hidden;
+        });
+      }
+      if (closeHowBtn && howPanel) {
+        closeHowBtn.addEventListener('click', function () {
+          howPanel.hidden = true;
+        });
+      }
+    })();
+  </script>
+
+
+
+</body></html>

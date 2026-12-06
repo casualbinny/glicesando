@@ -1,0 +1,209 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Glicesando — Settings</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#BC0B3B',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#FF516A',
+        'on-primary-container': '#45000F',
+        'secondary': '#7BD1FA',
+        'on-secondary': '#003547',
+        'secondary-container': '#005B78',
+        'on-secondary-container': '#E1F3FF',
+        'tertiary': '#64DCA0',
+        'on-tertiary': '#003822',
+        'tertiary-container': '#005233',
+        'on-tertiary-container': '#C0FFD8',
+        'error': '#FFB4AB',
+        'on-error': '#690005',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+        'background': '#111318',
+        'on-background': '#E2E2E9',
+        'surface': '#111318',
+        'surface-container-lowest': '#0C0E13',
+        'surface-container-low': '#1A1B21',
+        'surface-container': '#1E2025',
+        'surface-container-high': '#282A2F',
+        'surface-container-highest': '#33353A',
+        'on-surface': '#E2E2E9',
+        'on-surface-variant': '#AAABB2',
+        'outline': '#5D5E64',
+        'outline-variant': '#2E3036',
+        'ice-rim': '#3E9AC1',
+        'scrim': '#0C0E13',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Chakra Petch"', 'sans-serif'],
+        'headline': ['"Chakra Petch"', 'sans-serif'],
+        'title': ['"Chakra Petch"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['56px', { lineHeight: '60px', letterSpacing: '-1px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-lg': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.5px', fontWeight: '700' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '700' }],
+        'mono-lg': ['18px', { lineHeight: '24px', letterSpacing: '1px', fontWeight: '700' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '700' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,600;0,700;1,700&amp;family=JetBrains+Mono:wght@700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+
+  <div class="relative min-h-[1024px] w-full flex flex-col justify-between overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Blurred In-Game Backdrop -->
+    <div class="absolute inset-0 z-0 pointer-events-none" aria-hidden="true">
+      <img src="https://lh3.googleusercontent.com/aida/ALJJyrC6qNV08aQw0A3GXK1gGynsOSppLBBbgOcvaatLAtZMKR2gKvuLqu_A9o84nbDGxIrzZg0uGqPrLfzgFdwEpEv6IxMhyiJZWkqfu_GYXDiSYZjvg3VY-F1TA5t3vPcQnDp6KyI9gwL0qAGEAyB6-2j2DlUOYGwicsRrwEQGThVH9IY4VlQVN17nAUI-1LH-02osRkXmg11UFRSS_F__5AB2tyT6ZePolDbPfYd1f11Sdxzv6Rbmn4vOIxybTE7P" alt="In-game winter river backdrop" class="w-full h-full object-cover object-center blur-sm scale-105">
+      <div class="absolute inset-0 bg-scrim/75"></div>
+    </div>
+
+    <!-- Top Room Pill -->
+    <header class="relative z-10 w-full px-page-margin pt-gutter-lg flex items-center justify-between">
+      <div class="inline-flex items-center gap-gutter-sm px-gutter-md py-2 rounded-full bg-surface-container/90 border border-ice-rim">
+        <span class="font-mono text-mono-sm text-secondary" data-design-text-token="mono-sm">WLCF</span>
+        <span class="text-outline" aria-hidden="true">·</span>
+        <span class="font-mono text-mono-sm text-on-surface tabular-nums" data-design-text-token="mono-sm">1 SKATER</span>
+      </div>
+    </header>
+
+    <!-- Centered Settings Plate -->
+    <main class="relative z-10 w-full max-w-md mx-auto px-page-margin my-auto">
+      <section class="bg-surface-container border border-outline-variant border-t-4 border-t-ice-rim rounded-md p-gutter-lg flex flex-col gap-gutter-lg">
+
+        <div class="flex items-center justify-between gap-gutter-md">
+          <h1 class="font-display italic uppercase text-headline-lg text-on-surface" data-design-text-token="headline-lg">SETTINGS</h1>
+          <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded-full bg-secondary text-on-secondary border-b-2 border-secondary-container font-label text-label-sm uppercase hover:bg-on-secondary-container transition-colors">
+            <span data-design-text-token="label-sm">Resume</span>
+            <span class="font-mono text-mono-sm" data-design-text-token="mono-sm">ESC</span>
+          </button>
+        </div>
+
+        <!-- Toggle Rows -->
+        <div class="flex flex-col gap-gutter-md">
+          <!-- Speed Units -->
+          <div class="flex items-center justify-between gap-gutter-md py-gutter-xs border-b border-outline-variant">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Speed Units</span>
+            <div class="inline-flex p-1 rounded-full bg-surface-container-lowest border border-outline-variant">
+              <button type="button" data-group="units" class="seg-btn px-3 py-1 rounded-full bg-secondary text-on-secondary font-mono text-mono-sm">MPH</button>
+              <button type="button" data-group="units" class="seg-btn px-3 py-1 rounded-full text-on-surface-variant font-mono text-mono-sm hover:text-on-surface">KM/H</button>
+            </div>
+          </div>
+
+          <!-- Mouse Controls -->
+          <div class="flex items-center justify-between gap-gutter-md py-gutter-xs border-b border-outline-variant">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Mouse Steer</span>
+            <div class="inline-flex p-1 rounded-full bg-surface-container-lowest border border-outline-variant">
+              <button type="button" data-group="mouse" class="seg-btn px-3 py-1 rounded-full bg-secondary text-on-secondary font-mono text-mono-sm">OFF</button>
+              <button type="button" data-group="mouse" class="seg-btn px-3 py-1 rounded-full text-on-surface-variant font-mono text-mono-sm hover:text-on-surface">ON</button>
+            </div>
+          </div>
+
+          <!-- Fullscreen -->
+          <div class="flex items-center justify-between gap-gutter-md py-gutter-xs border-b border-outline-variant">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Fullscreen (F)</span>
+            <div class="inline-flex p-1 rounded-full bg-surface-container-lowest border border-outline-variant">
+              <button type="button" data-group="fs" class="seg-btn px-3 py-1 rounded-full bg-secondary text-on-secondary font-mono text-mono-sm">OFF</button>
+              <button type="button" data-group="fs" class="seg-btn px-3 py-1 rounded-full text-on-surface-variant font-mono text-mono-sm hover:text-on-surface">ON</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Exit Run -->
+        <button type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded-full bg-primary text-on-primary border-b-4 border-on-primary-container hover:bg-primary-container hover:text-on-primary-container active:translate-y-0.5 active:border-b-2 transition-transform duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">home</span>
+          <span class="font-label text-label-lg uppercase" data-design-text-token="label-lg">Exit to Home</span>
+        </button>
+
+      </section>
+    </main>
+
+    <div class="relative z-10 h-gutter-lg" aria-hidden="true"></div>
+
+  </div>
+
+  <script>
+    (function () {
+      document.querySelectorAll('.seg-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const group = btn.getAttribute('data-group');
+          document.querySelectorAll('.seg-btn[data-group="' + group + '"]').forEach(function (b) {
+            b.classList.remove('bg-secondary', 'text-on-secondary');
+            b.classList.add('text-on-surface-variant');
+          });
+          btn.classList.remove('text-on-surface-variant');
+          btn.classList.add('bg-secondary', 'text-on-secondary');
+        });
+      });
+    })();
+  </script>
+
+
+
+</body></html>
