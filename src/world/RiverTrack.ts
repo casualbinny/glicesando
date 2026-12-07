@@ -182,6 +182,48 @@ function createPineChristmasLightsGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
+/**
+ * Builds a crisp 3D faceted 5-pointed Bethlehem Christmas star topper (front & back
+ * beveled star pyramids) for instancing atop every pine tree during Yellow & Rainbow combos.
+ */
+function createChristmasTreeStarGeometry(): THREE.BufferGeometry {
+  const outerR = 0.64;
+  const innerR = 0.27;
+  const depth = 0.19;
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i < 10; i++) {
+    const angle = Math.PI * 0.5 + (i * Math.PI) / 5;
+    const r = i % 2 === 0 ? outerR : innerR;
+    pts.push([Math.cos(angle) * r, Math.sin(angle) * r]);
+  }
+
+  const positions: number[] = [];
+  const radialRatios: number[] = [];
+
+  // Front face (z = +depth) and back face (z = -depth)
+  for (let i = 0; i < 10; i++) {
+    const next = (i + 1) % 10;
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[next];
+    const r0 = i % 2 === 0 ? 1.0 : 0.42;
+    const r1 = next % 2 === 0 ? 1.0 : 0.42;
+
+    // Front triangle (CCW)
+    positions.push(0, 0, depth, x0, y0, 0, x1, y1, 0);
+    radialRatios.push(0.0, r0, r1);
+
+    // Back triangle (CCW when viewed from -Z)
+    positions.push(0, 0, -depth, x1, y1, 0, x0, y0, 0);
+    radialRatios.push(0.0, r1, r0);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('aRadial', new THREE.Float32BufferAttribute(radialRatios, 1));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 interface CanopySnowParticle {
   active: boolean;
   x: number;
@@ -217,6 +259,8 @@ export class RiverTrack {
   private readonly pineFoliageMesh: THREE.InstancedMesh;
   private readonly pineLightsMesh: THREE.InstancedMesh;
   private readonly pineLightsMaterial: THREE.ShaderMaterial;
+  private readonly pineStarsMesh: THREE.InstancedMesh;
+  private readonly pineStarsMaterial: THREE.ShaderMaterial;
   private readonly pineTrunkMesh: THREE.InstancedMesh;
   private readonly boulderMesh: THREE.InstancedMesh;
   private readonly lanternPostMesh: THREE.InstancedMesh;
@@ -320,14 +364,14 @@ export class RiverTrack {
 
     // Nordic winter night sky dome:
     // Default = Crescent Moon + Stars (no aurora)
-    // Red     = Akatsuki Full Red Moon
-    // Orange  = Lunar Eclipse
-    // Yellow  = Golden New Moon
-    // Green   = Vivid Aurora Borealis in the sky
+    // Red     = Clean Full Red Blood Moon (no inner circles)
+    // Orange  = Cinematic Lunar Eclipse (soft umbra + glowing copper-amber rim & corona)
+    // Yellow  = Warm Golden Crescent Sky (+ Glowing Golden Stars atop all Christmas trees)
+    // Green   = Multi-curtain Waving Aurora Borealis
     // Blue    = Radiant Full Blue Moon
-    // Purple  = No Moon, Milky Way Galaxy across the sky
-    // Pink    = Soft Rose-Blushed Crescent Sky (+ Pink Snowfall & Pink-Tinted Snow)
-    // Rainbow = Prismatic Full Moon + Aurora + Starlight
+    // Purple  = Deep Cosmic Starry Sky + Purple Meteor Showers
+    // Pink    = Rose-Blushed Sky (+ Pink Snowfall & Pink-Tinted Snow)
+    // Rainbow = ALL effects combined + Moon cycling Red Moon -> Blue Moon -> Orange Lunar Eclipse
     const skyGeo = new THREE.SphereGeometry(480, 32, 20);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -465,82 +509,114 @@ export class RiverTrack {
           }
 
           // ===================================================================
-          // PURPLE COMBO: Sweeping Milky Way Galaxy Band (and subtle for Rainbow)
+          // PURPLE COMBO (& Rainbow): Vivid Purple Meteor Showers across the sky
           // ===================================================================
-          float milkyWeight = clamp(uPurpleW + uRainbowW * 0.35, 0.0, 1.0);
-          if (milkyWeight > 0.01 && h > 0.04) {
-            // Diagonal galactic plane arching cleanly across the entire forward twilight sky
-            vec3 gNormal = normalize(vec3(-0.34, 0.86, 0.36));
-            vec3 gU = normalize(cross(vec3(0.0, 1.0, 0.0), gNormal));
-            vec3 gV = cross(gNormal, gU);
-            float gLat = dot(dir, gNormal);
-            float gLon = atan(dot(dir, gV), dot(dir, gU));
+          float meteorWeight = clamp(uPurpleW + uRainbowW, 0.0, 1.0);
+          if (meteorWeight > 0.01 && h > 0.06) {
+            // Subtle deep-violet cosmic glow behind the meteor shower
+            float cosmosEnv = smoothstep(0.08, 0.45, h) * (1.0 - smoothstep(0.55, 0.92, h));
+            float cosmosCloud = fbm(vec2(az * 2.2 + uTime * 0.015, h * 4.5));
+            col += vec3(0.24, 0.09, 0.48) * cosmosCloud * cosmosEnv * 0.42 * uPurpleW;
 
-            float bandEnv = exp(-gLat * gLat * 11.0) * smoothstep(0.05, 0.22, h);
-            float coreEnv = exp(-gLat * gLat * 34.0) * smoothstep(0.08, 0.26, h);
+            // Diagonal shooting-star coordinate frame (tilted ~32 deg downward-right)
+            vec2 skyAng = vec2(az, h);
+            float mc = 0.848;
+            float ms = 0.530;
+            vec2 rotUv = vec2(skyAng.x * mc - skyAng.y * ms, skyAng.x * ms + skyAng.y * mc);
+            vec3 meteorCol = vec3(0.0);
 
-            vec2 mwUv = vec2(gLon * 3.2, gLat * 8.0);
-            float cloudA = fbm(mwUv + vec2(0.0, uTime * 0.015));
-            float cloudB = fbm(mwUv * 2.2 + vec2(3.7, -1.4));
-            // Dark cosmic dust rift winding right through the center of the Milky Way
-            float dustWave = sin(gLon * 4.5 + cloudB * 2.6) * 0.048;
-            float dustRift = exp(-pow((gLat - dustWave) * 18.0, 2.0)) * smoothstep(0.30, 0.72, cloudB);
+            for (int layer = 0; layer < 3; layer++) {
+              float fl = float(layer);
+              vec2 gridScale = (layer == 0) ? vec2(3.0, 7.2) : (layer == 1) ? vec2(4.4, 10.0) : vec2(2.3, 5.4);
+              vec2 gUv = rotUv * gridScale + vec2(fl * 13.7, fl * 7.3);
+              vec2 cellId = floor(gUv);
+              vec2 cellF = fract(gUv);
 
-            vec3 outerNebula = vec3(0.46, 0.20, 0.96);
-            vec3 innerCloud  = vec3(0.88, 0.68, 1.05);
-            vec3 galacticCore = vec3(1.15, 0.88, 0.82);
+              float rnd = hash(cellId + fl * 37.1);
+              if (rnd > 0.34) {
+                float speed = (0.52 + rnd * 0.52) * (1.0 + fl * 0.22);
+                float phase = fract(uTime * speed + rnd * 19.3);
+                float life = smoothstep(0.0, 0.06, phase) * (1.0 - smoothstep(0.32, 0.54, phase));
+                if (life > 0.01) {
+                  float yCenter = 0.18 + 0.64 * hash(cellId + vec2(11.3, 29.7));
+                  float tailLen = (layer == 2) ? 0.50 : 0.38;
+                  // Keep head & full tail cleanly inside the cell so no meteor tail ever clips at a cell edge
+                  float headX = mix(tailLen + 0.04, 0.95, phase / 0.54);
+                  float dx = headX - cellF.x;
+                  float dy = abs(cellF.y - yCenter);
 
-            vec3 mwCol = outerNebula * bandEnv * (0.55 + 1.05 * cloudA);
-            mwCol += innerCloud * coreEnv * pow(cloudA, 1.25) * 1.45;
-            mwCol += galacticCore * coreEnv * pow(cloudB, 1.8) * 0.90;
-            mwCol *= (1.0 - dustRift * 0.75);
+                  float inTail = smoothstep(tailLen, 0.0, dx) * smoothstep(-0.024, 0.005, dx);
+                  float cellMask = smoothstep(0.0, 0.08, cellF.x) * smoothstep(1.0, 0.92, cellF.x)
+                    * smoothstep(0.0, 0.08, cellF.y) * smoothstep(1.0, 0.92, cellF.y);
+                  float tailProgress = clamp(1.0 - dx / tailLen, 0.0, 1.0);
+                  float coreWidth = mix(0.008, 0.026, tailProgress);
+                  float streakCore = exp(-dy / max(coreWidth * 0.42, 0.004)) * inTail;
+                  float streakGlow = exp(-dy / max(coreWidth * 2.1, 0.012)) * inTail;
 
-            // Dense glittering star clusters concentrated along the Milky Way arc
-            vec2 dustGrid = vec2(gLon * 85.0, gLat * 145.0);
-            vec2 dCell = floor(dustGrid);
-            vec2 dF = fract(dustGrid) - 0.5;
-            float dHash = hash(dCell + 91.2);
-            if (dHash > 0.82) {
-              float dStar = smoothstep(0.20, 0.02, length(dF));
-              float dTwinkle = 0.65 + 0.35 * sin(uTime * 3.1 + dHash * 90.0);
-              mwCol += vec3(0.98, 0.92, 1.0) * dStar * dTwinkle * bandEnv * 1.45;
+                  float headDist = length(vec2((cellF.x - headX) * 1.45, (cellF.y - yCenter) * 2.2));
+                  float headFlare = exp(-headDist * 28.0);
+                  float shimmer = 0.78 + 0.22 * sin(uTime * 22.0 + dx * 42.0 + rnd * 50.0);
+
+                  vec3 headCol = vec3(2.1, 1.7, 2.7);
+                  vec3 tailCol = mix(vec3(0.62, 0.16, 1.55), vec3(1.42, 0.56, 2.35), tailProgress);
+                  meteorCol += (headCol * headFlare * 1.45 + tailCol * (streakCore * 1.3 + streakGlow * 0.44) * shimmer) * life * cellMask;
+                }
+              }
             }
 
-            col += mwCol * milkyWeight;
+            float horizonFade = smoothstep(0.06, 0.20, h);
+            col += meteorCol * horizonFade * meteorWeight;
           }
 
           // ===================================================================
-          // GREEN COMBO (& Rainbow): Vivid Aurora Borealis Curtains in the Sky
-          // (Default sky has NO aurora so Green combo makes it truly shine!)
+          // GREEN COMBO (& Rainbow): Multi-Curtain Waving Aurora Borealis
           // ===================================================================
-          float auroraWeight = clamp(uGreenW + uRainbowW * 0.85, 0.0, 1.0);
-          if (auroraWeight > 0.01 && h > 0.07) {
-            float waveA = sin(az * 3.0 + uTime * 0.34 + sin(az * 5.0 - uTime * 0.22) * 0.85);
-            float waveB = sin(az * 2.0 - uTime * 0.25 + cos(az * 4.0 + uTime * 0.16) * 0.65);
-            float waveC = cos(az * 6.0 + uTime * 0.42 - h * 5.0);
-            float ribbonA = pow(max(0.0, 0.5 + 0.5 * waveA), 2.1)
-              * smoothstep(0.09, 0.26, h)
-              * (1.0 - smoothstep(0.46, 0.84, h));
-            float ribbonB = pow(max(0.0, 0.5 + 0.5 * waveB), 2.8)
-              * smoothstep(0.14, 0.34, h)
-              * (1.0 - smoothstep(0.54, 0.88, h));
-            float verticalRays = 0.55 + 0.45 * sin(az * 28.0 + uTime * 0.85 + waveC * 2.0);
-            vec3 emerald = vec3(0.12, 1.05, 0.52);
-            vec3 mintCyan = vec3(0.18, 0.92, 0.88);
-            vec3 violetTop = vec3(0.45, 0.32, 0.95);
-            vec3 auroraA = mix(emerald, mintCyan, smoothstep(0.14, 0.46, h));
-            vec3 auroraB = mix(mintCyan, violetTop, smoothstep(0.24, 0.68, h));
-            col += (auroraA * ribbonA * 0.85 + auroraB * ribbonB * 0.52) * verticalRays * auroraWeight;
+          float auroraWeight = clamp(uGreenW + uRainbowW, 0.0, 1.0);
+          if (auroraWeight > 0.01 && h > 0.05) {
+            // Project onto high-altitude atmospheric canopy for true 3D perspective depth
+            vec2 skyP = dir.xz / (h + 0.16);
+            vec3 auroraCol = vec3(0.0);
+
+            for (int i = 0; i < 3; i++) {
+              float fi = float(i);
+              float speed = 0.42 + fi * 0.16;
+              float zOff = -1.05 - fi * 0.92;
+
+              // Coupled traveling waves + fbm warp create organic waving silk-curtain folds
+              float wave1 = sin(skyP.x * (0.95 + fi * 0.32) + uTime * speed + fi * 2.1) * 0.52;
+              float wave2 = sin(skyP.x * (2.05 - fi * 0.24) - uTime * (speed * 0.74) + fi * 1.3) * 0.26;
+              float warp = (fbm(vec2(skyP.x * 0.62 + uTime * 0.10, fi * 3.7)) - 0.5) * 0.58;
+              float curveZ = zOff + wave1 + wave2 + warp;
+
+              float d = skyP.y - curveZ;
+              // Crisp luminous lower hem softening upward into billowing curtains
+              float curtain = exp(-abs(d) * (2.5 + fi * 0.65));
+              float rayNoise = fbm(vec2(skyP.x * (3.6 + fi * 1.3) + uTime * (0.22 + fi * 0.07), h * 2.8 - uTime * 0.30));
+              float rays = smoothstep(0.22, 0.84, rayNoise) * (0.62 + 0.38 * sin(skyP.x * 15.0 + uTime * 1.5 + wave1 * 5.5));
+
+              // Luminous emerald bottom hem -> shimmering cyan-teal mid -> soft violet-magenta crown
+              float altT = smoothstep(0.08, 0.52, h);
+              vec3 bottomEmerald = vec3(0.10, 1.32, 0.52);
+              vec3 midTeal = vec3(0.12, 0.98, 0.88);
+              vec3 topViolet = vec3(0.46, 0.28, 0.96);
+              vec3 cCol = mix(bottomEmerald, midTeal, smoothstep(0.0, 0.55, altT));
+              cCol = mix(cCol, topViolet, smoothstep(0.45, 1.0, altT));
+
+              float heightMask = smoothstep(0.06, 0.20, h) * (1.0 - smoothstep(0.50, 0.88, h));
+              float layerW = (i == 0) ? 0.95 : (i == 1) ? 0.68 : 0.46;
+              auroraCol += cCol * curtain * (0.45 + 0.95 * rays) * heightMask * layerW;
+            }
+
+            col += auroraCol * auroraWeight;
           }
 
           // ===================================================================
-          // CELESTIAL MOON SYSTEM (Hidden completely during Purple / Milky Way)
+          // CELESTIAL MOON SYSTEM
           // ===================================================================
-          float moonVisible = clamp(1.0 - uPurpleW, 0.0, 1.0);
           float moonDot = max(dot(dir, uMoonDir), 0.0);
           float inFront = step(0.0, dot(dir, uMoonDir));
 
-          if (moonVisible > 0.01 && inFront > 0.5) {
+          if (inFront > 0.5) {
             vec3 moonRight = normalize(cross(vec3(0.0, 1.0, 0.0), uMoonDir));
             vec3 moonUp = cross(uMoonDir, moonRight);
             vec3 mDelta = dir - uMoonDir;
@@ -551,123 +627,145 @@ export class RiverTrack {
             vec2 mUv = mPlane * 14.5;
             float maria = 0.82 + 0.18 * sin(mUv.x * 3.1 + sin(mUv.y * 2.7)) * cos(mUv.y * 2.4 - mUv.x);
 
-            // Weight for standard Crescent Moon (Default + Green + Pink)
+            // Weight for standard Crescent Moon (Default + Yellow + Green + Purple + Pink)
             float crescentW = clamp(
-              1.0 - (uRedW + uOrangeW + uYellowW + uBlueW + uPurpleW + uRainbowW),
+              1.0 - (uRedW + uOrangeW + uBlueW + uRainbowW),
               0.0,
               1.0
-            ) * moonVisible;
+            );
 
-            // 1. DEFAULT / GREEN / PINK: Crisp Glowing Crescent Moon
+            // 1. DEFAULT / YELLOW / GREEN / PURPLE / PINK: Bold Established Crescent Moon
+            // (shadowed half melts seamlessly into the night sky & aurora with zero hard dark cutout)
             if (crescentW > 0.01) {
-              float rCres = 0.068;
-              float outerDisc = smoothstep(rCres + 0.0025, rCres - 0.002, mDist);
-              float cutDist = length(mPlane - vec2(0.031, 0.019));
-              float litCrescent = outerDisc * smoothstep(rCres * 0.88, rCres * 0.95, cutDist);
-              float earthshine = outerDisc * (1.0 - smoothstep(rCres * 0.88, rCres * 0.95, cutDist));
+              float rCres = 0.088;
+              float outerDisc = smoothstep(rCres + 0.0028, rCres - 0.0022, mDist);
+              vec2 cutOffset = vec2(0.036, 0.022);
+              float cutDist = length(mPlane - cutOffset);
+              float litCrescent = outerDisc * smoothstep(rCres * 0.85, rCres * 0.94, cutDist);
 
-              vec3 cresTint = vec3(0.96, 0.98, 1.0);
+              vec3 cresTint = vec3(0.97, 0.99, 1.0);
+              cresTint = mix(cresTint, vec3(1.0, 0.94, 0.72), uYellowW * 0.55);
               cresTint = mix(cresTint, vec3(0.84, 1.0, 0.92), uGreenW * 0.45);
+              cresTint = mix(cresTint, vec3(0.92, 0.84, 1.0), uPurpleW * 0.50);
               cresTint = mix(cresTint, vec3(1.0, 0.88, 0.95), uPinkW * 0.55);
 
-              vec3 haloTint = vec3(0.32, 0.52, 0.80);
+              vec3 haloTint = vec3(0.30, 0.52, 0.84);
+              haloTint = mix(haloTint, vec3(0.95, 0.78, 0.25), uYellowW * 0.50);
               haloTint = mix(haloTint, vec3(0.20, 0.75, 0.55), uGreenW * 0.55);
+              haloTint = mix(haloTint, vec3(0.62, 0.34, 0.95), uPurpleW * 0.55);
               haloTint = mix(haloTint, vec3(0.95, 0.46, 0.74), uPinkW * 0.65);
 
-              // Subtle dark earthshine occluding stars behind the crescent
-              col = mix(col, col * 0.25 + vec3(0.06, 0.10, 0.18), earthshine * crescentW);
-              col += haloTint * pow(moonDot, 16.0) * 0.22 * crescentW;
-              col += cresTint * pow(moonDot, 55.0) * 0.34 * crescentW;
-              col += cresTint * maria * litCrescent * 1.95 * crescentW;
+              // Soft continuous glow centered slightly toward the lit crescent (never punches a black hole!)
+              float litDist = length(mPlane + cutOffset * 0.55);
+              float softGlow = exp(-litDist * 7.5);
+              float tightGlow = exp(-litDist * 22.0);
+              col += haloTint * softGlow * 0.22 * crescentW;
+              col += cresTint * tightGlow * 0.24 * crescentW;
+              // Crisp established luminous crescent floating naturally in the night sky
+              col = mix(col, cresTint * (0.84 + 0.16 * maria) * 1.85, litCrescent * crescentW);
             }
 
-            // 2. RED COMBO: Akatsuki, Full Red Moon (deep saturated crimson full moon + iconic concentric rings)
-            if (uRedW > 0.01) {
+            // Smoothly cycle Rainbow moon across Red Blood Moon -> Full Blue Moon -> Orange Lunar Eclipse
+            float rainRed = 0.0;
+            float rainBlue = 0.0;
+            float rainOrange = 0.0;
+            if (uRainbowW > 0.01) {
+              float cyc = mod(uTime * 0.34, 3.0);
+              float t01 = smoothstep(0.55, 1.0, cyc);
+              float t12 = smoothstep(1.55, 2.0, cyc);
+              float t20 = smoothstep(2.55, 3.0, cyc);
+              rainRed    = ((1.0 - t01) + t20) * uRainbowW;
+              rainBlue   = (t01 * (1.0 - t12)) * uRainbowW;
+              rainOrange = (t12 * (1.0 - t20)) * uRainbowW;
+            }
+            float moonRedW    = clamp(uRedW + rainRed, 0.0, 1.0);
+            float moonBlueW   = clamp(uBlueW + rainBlue, 0.0, 1.0);
+            float moonOrangeW = clamp(uOrangeW + rainOrange, 0.0, 1.0);
+
+            // Accumulate full/eclipsed moon disc & outer halo cleanly so Rainbow transitions crossfade smoothly
+            vec3 specialMoonCol = vec3(0.0);
+            float specialDiscSum = 0.0;
+            vec3 specialHaloSum = vec3(0.0);
+
+            // 2. RED COMBO (& Rainbow Red phase): Clean Full Red Blood Moon (NO inner circles)
+            if (moonRedW > 0.01) {
               float rRed = 0.098;
               float redDisc = smoothstep(rRed + 0.003, rRed - 0.0025, mDist);
               float rn = clamp(mDist / rRed, 0.0, 1.0);
-              // Crisp Akatsuki concentric dark-crimson rings & center eye
-              float ringPattern =
-                smoothstep(0.035, 0.010, abs(rn - 0.28)) +
-                smoothstep(0.035, 0.010, abs(rn - 0.56)) +
-                smoothstep(0.032, 0.010, abs(rn - 0.82));
-              float centerPupil = smoothstep(0.10, 0.045, rn);
-              float ringDarken = clamp(ringPattern * 0.65 + centerPupil * 0.72, 0.0, 0.82);
-              float limbBright = smoothstep(0.62, 1.0, rn) * 0.35;
+              float limbGlow = smoothstep(0.55, 1.0, rn) * 0.35;
+              float craterShade = 0.55 + 0.45 * maria;
 
-              vec3 redMoonCol = mix(vec3(1.65, 0.025, 0.045), vec3(2.25, 0.07, 0.09), maria * 0.5 + limbBright);
-              redMoonCol *= (1.0 - ringDarken);
+              vec3 redMoonCol = mix(
+                vec3(0.82, 0.02, 0.035),
+                vec3(1.85, 0.11, 0.11),
+                craterShade * 0.72 + limbGlow
+              );
 
-              // Brooding scarlet corona
-              col = mix(col, redMoonCol, redDisc * uRedW);
-              col += vec3(1.15, 0.03, 0.06) * pow(moonDot, 7.5) * 0.58 * uRedW;
-              col += vec3(1.75, 0.06, 0.08) * pow(moonDot, 30.0) * 0.55 * uRedW;
+              float outRed = 1.0 - redDisc;
+              specialMoonCol += redMoonCol * redDisc * moonRedW;
+              specialDiscSum += redDisc * moonRedW;
+              specialHaloSum += (
+                vec3(0.95, 0.03, 0.06) * pow(moonDot, 10.0) * 0.36 +
+                vec3(1.55, 0.08, 0.10) * pow(moonDot, 34.0) * 0.52
+              ) * outRed * moonRedW;
             }
 
-            // 3. ORANGE COMBO: Lunar Eclipse (dark umbra disc + blazing fiery orange corona ring!)
-            if (uOrangeW > 0.01) {
-              float rEcl = 0.080;
-              float eclDisc = smoothstep(rEcl + 0.002, rEcl - 0.002, mDist);
-              float umbraInner = smoothstep(rEcl * 0.96, rEcl * 0.82, mDist);
-              // Subtle glowing copper-blood inner rim bleeding inside the shadow
-              float copperRim = smoothstep(rEcl * 0.55, rEcl * 0.96, mDist) * eclDisc;
-              // Blazing molten-orange corona ring right around the eclipsed moon edge
-              float ringFire = exp(-abs(mDist - rEcl * 0.99) * 85.0);
-              // Diamond-ring flare on upper-left edge
-              float diamond = exp(-length(mPlane - vec2(-rEcl * 0.72, rEcl * 0.68)) * 42.0);
+            // 3. ORANGE COMBO (& Rainbow Eclipse phase): Cinematic Lunar Eclipse
+            if (moonOrangeW > 0.01) {
+              float rEcl = 0.096;
+              float eclDisc = smoothstep(rEcl + 0.003, rEcl - 0.0025, mDist);
+              vec2 shadowCenter = vec2(-0.022 + sin(uTime * 0.32) * 0.004, -0.012);
+              float shadowDist = length(mPlane - shadowCenter);
+              float umbraMask = 1.0 - smoothstep(rEcl * 0.70, rEcl * 1.03, shadowDist);
+              float penumbraBand = smoothstep(rEcl * 0.65, rEcl * 0.96, shadowDist) * eclDisc;
+
+              vec3 umbraCol = mix(vec3(0.035, 0.012, 0.012), vec3(0.18, 0.048, 0.018), maria * 0.85);
+              vec3 rimCol = mix(vec3(1.45, 0.42, 0.05), vec3(2.45, 1.35, 0.36), pow(penumbraBand, 1.45)) * (0.76 + 0.24 * maria);
+              vec3 eclMoonCol = mix(rimCol, umbraCol, umbraMask * 0.92);
+
+              float outEcl = 1.0 - eclDisc * 0.88;
+              float limbHalo = exp(-abs(mDist - rEcl * 1.01) * 44.0) * (0.45 + 0.55 * smoothstep(rEcl * 0.50, rEcl * 1.05, shadowDist));
               float eclAng = atan(mPlane.y, mPlane.x);
-              float coronaRays = 0.72 + 0.28 * sin(eclAng * 7.0 + uTime * 1.4) * cos(eclAng * 5.0 - uTime * 0.9);
+              float coronaWisp = 0.72 + 0.28 * fbm(vec2(eclAng * 3.0 + uTime * 0.14, mDist * 18.0));
 
-              vec3 darkUmbra = vec3(0.06, 0.02, 0.015) + vec3(0.75, 0.22, 0.04) * copperRim * maria;
-              col = mix(col, darkUmbra, umbraInner * uOrangeW);
-              col += vec3(2.6, 1.05, 0.18) * ringFire * coronaRays * uOrangeW;
-              col += vec3(3.0, 2.25, 1.15) * diamond * 0.95 * uOrangeW;
-              col += vec3(1.25, 0.45, 0.08) * pow(moonDot, 11.0) * 0.48 * uOrangeW;
+              specialMoonCol += eclMoonCol * eclDisc * moonOrangeW;
+              specialDiscSum += eclDisc * moonOrangeW;
+              specialHaloSum += (
+                vec3(1.65, 0.60, 0.10) * limbHalo * coronaWisp * 0.92 +
+                vec3(0.95, 0.34, 0.07) * pow(moonDot, 11.0) * 0.36 +
+                vec3(1.35, 0.58, 0.14) * pow(moonDot, 32.0) * 0.34
+              ) * outEcl * moonOrangeW;
             }
 
-            // 4. YELLOW COMBO: New Moon, Yellow (dark new-moon silhouette + razor-thin glowing golden-yellow ring!)
-            if (uYellowW > 0.01) {
-              float rNew = 0.076;
-              float newDisc = smoothstep(rNew + 0.002, rNew - 0.003, mDist);
-              // Razor-sharp glowing golden-yellow limb halo tracing the new moon
-              float goldRing = exp(-abs(mDist - rNew * 0.99) * 115.0);
-              // Whisper-thin pale-gold hairline crescent edge
-              float thinSliver = smoothstep(rNew + 0.002, rNew - 0.002, mDist)
-                * smoothstep(rNew * 0.95, rNew * 1.01, length(mPlane - vec2(0.008, 0.004)));
-
-              vec3 darkNewMoon = vec3(0.03, 0.035, 0.065);
-              col = mix(col, darkNewMoon, newDisc * uYellowW);
-              col += vec3(2.5, 2.05, 0.35) * goldRing * 0.95 * uYellowW;
-              col += vec3(2.8, 2.45, 0.85) * thinSliver * 1.2 * uYellowW;
-              col += vec3(1.15, 0.92, 0.20) * pow(moonDot, 14.0) * 0.38 * uYellowW;
-            }
-
-            // 5. BLUE COMBO: Oversized Radiant Saturated Full Blue Moon
-            if (uBlueW > 0.01) {
-              float rBlue = 0.096;
+            // 4. BLUE COMBO (& Rainbow Blue phase): Oversized Radiant Full Blue Moon
+            if (moonBlueW > 0.01) {
+              float rBlue = 0.098;
               float blueDisc = smoothstep(rBlue + 0.003, rBlue - 0.0025, mDist);
-              vec3 blueMoonCol = mix(vec3(0.05, 0.46, 1.55), vec3(0.24, 0.88, 2.25), maria);
+              float rn = clamp(mDist / rBlue, 0.0, 1.0);
+              float limbGlow = smoothstep(0.58, 1.0, rn) * 0.30;
+              float craterShade = 0.55 + 0.45 * maria;
+              vec3 blueMoonCol = mix(vec3(0.03, 0.24, 0.98), vec3(0.18, 0.72, 1.95), craterShade * 0.72 + limbGlow);
 
-              col = mix(col, blueMoonCol, blueDisc * uBlueW);
-              col += vec3(0.06, 0.52, 1.45) * pow(moonDot, 8.0) * 0.55 * uBlueW;
-              col += vec3(0.18, 0.78, 1.85) * pow(moonDot, 32.0) * 0.65 * uBlueW;
+              float outBlue = 1.0 - blueDisc;
+              specialMoonCol += blueMoonCol * blueDisc * moonBlueW;
+              specialDiscSum += blueDisc * moonBlueW;
+              specialHaloSum += (
+                vec3(0.05, 0.42, 1.25) * pow(moonDot, 10.0) * 0.38 +
+                vec3(0.14, 0.68, 1.75) * pow(moonDot, 34.0) * 0.56
+              ) * outBlue * moonBlueW;
             }
 
-            // 6. RAINBOW / ULTIMATE COMBO: Prismatic Full Moon
-            if (uRainbowW > 0.01) {
-              float rRain = 0.088;
-              float rainDisc = smoothstep(rRain + 0.003, rRain - 0.0025, mDist);
-              vec3 rainCol = mix(vec3(1.0), uBoostColor, 0.55) * maria * 2.1;
-              col = mix(col, rainCol, rainDisc * uRainbowW);
-              col += uBoostColor * pow(moonDot, 9.0) * (0.48 + uBoostStrength * 0.25) * uRainbowW;
-              col += uBoostColor * pow(moonDot, 32.0) * 0.75 * uRainbowW;
+            if (specialDiscSum > 0.001) {
+              vec3 blendedMoon = specialMoonCol / specialDiscSum;
+              col = mix(col, blendedMoon, clamp(specialDiscSum, 0.0, 1.0));
             }
+            col += specialHaloSum;
           }
 
           // ===================================================================
           // Painterly 360° Alpine Mountain Horizon (from reference_assets/mountain.jpg)
           // ===================================================================
-          vec3 snowBlush = mix(vec3(1.0), vec3(1.0, 0.80, 0.91), uPinkW * 0.55);
+          vec3 snowBlush = mix(vec3(1.0), vec3(1.0, 0.80, 0.91), clamp(uPinkW + uRainbowW * 0.85, 0.0, 1.0) * 0.55);
 
           if (uHasMountainTex > 0.5) {
             // Map dir.y across [-0.025 .. +0.215] onto the seamless 2048x512 alpine panorama (2x wrap around 360°)
@@ -884,7 +982,6 @@ export class RiverTrack {
           vec3 col = mix(deepIce, skyRefl, reflMix);
 
           // Restrained, soft moonlight sheen across the dark ice (never blinding like harsh glass glare)
-          float moonReflectVis = clamp(1.0 - uPurpleW, 0.0, 1.0);
           vec3 halfVec = normalize(uMoonDir + viewDir);
           float ndh = max(dot(n, halfVec), 0.0);
           float specBroad = pow(ndh, 16.0);
@@ -893,31 +990,35 @@ export class RiverTrack {
           if (uBoostMode > 0.5) {
             specTint = mix(vec3(0.84), uBoostColor, 0.80);
           }
-          col += specTint * (specBroad * 0.032 + specSoft * 0.055) * moonReflectVis;
+          col += specTint * (specBroad * 0.032 + specSoft * 0.055);
 
-          // Subtle warm lantern/pine-light reflections softly hugging both banks
+          // Subtle warm lantern/pine-light reflections softly hugging both banks (golden boost during Yellow/Rainbow)
           float shoreReflectMask = smoothstep(0.62, 0.96, abs(lat));
           float warmShimmer = noise2(vec2(lat * 4.0, sCoord * 0.45 - uTime * 0.15));
-          col += vec3(0.72, 0.44, 0.18) * warmShimmer * shoreReflectMask * (0.08 + fresnel * 0.07);
+          float starReflectBoost = 1.0 + clamp(uYellowW + uRainbowW, 0.0, 1.0) * 0.95;
+          col += vec3(0.76, 0.50, 0.18) * warmShimmer * shoreReflectMask * (0.08 + fresnel * 0.07) * starReflectBoost;
 
-          // Green combo (& Rainbow): soft emerald-teal Aurora ribbons reflected in the dark ice
-          float auroraReflect = clamp(uGreenW + uRainbowW * 0.75, 0.0, 1.0);
+          // Green combo (& Rainbow): waving emerald-teal Aurora ribbons reflected in the dark ice
+          float auroraReflect = clamp(uGreenW + uRainbowW * 0.85, 0.0, 1.0);
           if (auroraReflect > 0.01) {
-            float auroraRibbon = fbm2(vec2(lat * 1.4, sCoord * 0.06 - uTime * 0.08));
-            float auroraBand = smoothstep(0.32, 0.78, auroraRibbon);
-            col += vec3(0.07, 0.40, 0.30) * auroraBand * (1.0 - shoreReflectMask * 0.5) * (0.18 + fresnel * 0.24) * auroraReflect;
+            float waveRefl = sin(lat * 3.2 + uTime * 0.75) * 0.35;
+            float auroraRibbon = fbm2(vec2(lat * 1.4 + waveRefl, sCoord * 0.06 - uTime * 0.12));
+            float auroraBand = smoothstep(0.30, 0.76, auroraRibbon);
+            col += vec3(0.07, 0.42, 0.32) * auroraBand * (1.0 - shoreReflectMask * 0.5) * (0.20 + fresnel * 0.26) * auroraReflect;
           }
 
-          // Purple combo: gentle cosmic violet Milky Way reflection band in the dark ice
-          if (uPurpleW > 0.01) {
-            float mwBand = fbm2(vec2(lat * 1.2 + sCoord * 0.02, sCoord * 0.05 - uTime * 0.03));
-            float mwGlow = smoothstep(0.35, 0.80, mwBand);
-            col += vec3(0.24, 0.14, 0.48) * mwGlow * (0.16 + fresnel * 0.24) * uPurpleW;
+          // Purple combo (& Rainbow): subtle violet meteor shimmer reflected in the dark ice
+          float meteorRefl = clamp(uPurpleW + uRainbowW * 0.65, 0.0, 1.0);
+          if (meteorRefl > 0.01) {
+            float mBand = fbm2(vec2(lat * 1.6 + sCoord * 0.03, sCoord * 0.06 - uTime * 0.14));
+            float mGlow = smoothstep(0.36, 0.80, mBand);
+            col += vec3(0.28, 0.14, 0.54) * mGlow * (0.16 + fresnel * 0.24) * meteorRefl;
           }
 
-          // Soft dark-frosted transition right at the snowbank edge (blushed subtly during Pink combo)
+          // Soft dark-frosted transition right at the snowbank edge (blushed subtly during Pink & Rainbow combos)
           float bankMask = smoothstep(0.88, 1.0, abs(lat));
-          vec3 rimCol = mix(vec3(0.18, 0.28, 0.42), vec3(0.55, 0.34, 0.46), uPinkW * 0.55);
+          float pinkEdge = clamp(uPinkW + uRainbowW * 0.85, 0.0, 1.0);
+          vec3 rimCol = mix(vec3(0.18, 0.28, 0.42), vec3(0.55, 0.34, 0.46), pinkEdge * 0.55);
           col = mix(col, rimCol, bankMask * 0.34);
 
           // Smooth night-horizon fog blend (darker in midground so ice stays deep & clear)
@@ -1063,6 +1164,90 @@ export class RiverTrack {
     );
     this.pineLightsMesh.frustumCulled = false;
     this.group.add(this.pineLightsMesh);
+
+    // Instanced golden 5-pointed Christmas stars appearing atop every pine tree during Yellow & Rainbow combos
+    const starGeo = createChristmasTreeStarGeometry();
+    this.pineStarsMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uStarWeight: { value: 0 },
+        uFogColor: { value: new THREE.Color(FOG_COLOR) },
+        uFogDensity: { value: FOG_DENSITY },
+      },
+      vertexShader: `
+        attribute float aRadial;
+        uniform float uTime;
+        uniform float uStarWeight;
+
+        varying float vRadial;
+        varying vec3 vNormalDir;
+        varying vec3 vWorldPos;
+        varying float vPhase;
+
+        void main() {
+          vRadial = aRadial;
+          vec3 treeAnchor = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+          // Spatially continuous phase (no discontinuous fract(sin) hash!) so bass sway never causes jitter
+          float phase = treeAnchor.x * 0.31 + treeAnchor.z * 0.23;
+          vPhase = phase;
+
+          // Smooth pop-in scale + calm festive twinkle pulse
+          float pop = smoothstep(0.0, 1.0, uStarWeight);
+          float pulse = 0.94 + 0.08 * sin(uTime * 3.4 + phase);
+          float s = pop * pulse;
+
+          // Smooth golden spin around each tree's local vertical axis
+          float ang = uTime * 0.95 + phase;
+          float cs = cos(ang);
+          float sn = sin(ang);
+          vec3 p = position * s;
+          vec3 rotP = vec3(p.x * cs - p.z * sn, p.y, p.x * sn + p.z * cs);
+          vec3 rotN = vec3(normal.x * cs - normal.z * sn, normal.y, normal.x * sn + normal.z * cs);
+
+          vec4 worldPos = modelMatrix * instanceMatrix * vec4(rotP, 1.0);
+          vWorldPos = worldPos.xyz;
+          vNormalDir = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * rotN);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uStarWeight;
+        uniform vec3 uFogColor;
+        uniform float uFogDensity;
+
+        varying float vRadial;
+        varying vec3 vNormalDir;
+        varying vec3 vWorldPos;
+        varying float vPhase;
+
+        void main() {
+          if (uStarWeight < 0.005) discard;
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          float facet = 0.72 + 0.28 * abs(dot(normalize(vNormalDir), viewDir));
+          float shimmer = 0.88 + 0.18 * sin(uTime * 5.8 + vPhase * 2.0);
+
+          // Radiant warm white-gold star heart transitioning to rich amber-gold tips
+          vec3 coreGold = vec3(3.4, 2.85, 1.25);
+          vec3 tipGold = vec3(2.55, 1.68, 0.16);
+          vec3 col = mix(coreGold, tipGold, smoothstep(0.1, 1.0, vRadial)) * facet * shimmer;
+
+          float dist = length(cameraPosition - vWorldPos);
+          float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+          col = mix(col, uFogColor, clamp(fogFactor * 0.82, 0.0, 0.88));
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.pineStarsMesh = new THREE.InstancedMesh(
+      starGeo,
+      this.pineStarsMaterial,
+      MAX_TREES
+    );
+    this.pineStarsMesh.frustumCulled = false;
+    this.pineStarsMesh.visible = false;
+    this.group.add(this.pineStarsMesh);
 
     const trunkGeo = createDetailedPineTrunkGeometry();
     const trunkMat = new THREE.MeshStandardMaterial({
@@ -1544,6 +1729,7 @@ export class RiverTrack {
     skyUniforms.uTime.value = time;
     this.waterMaterial.uniforms.uTime.value = time;
     this.pineLightsMaterial.uniforms.uTime.value = time;
+    this.pineStarsMaterial.uniforms.uTime.value = time;
     this.skyMesh.position.copy(cameraPosition);
 
     // Snappy asymmetric attack/decay smoothing + per-band gain boost so all 7 Christmas light bands pop crisply
@@ -1641,30 +1827,51 @@ export class RiverTrack {
     this.waterMaterial.uniforms.uPinkW.value = wPink;
     this.waterMaterial.uniforms.uRainbowW.value = wRainbow;
 
-    // Pink combo: snowing pink + a gentle, dreamy pink tint on the ground & tree snow!
+    // Yellow & Rainbow combos: golden 5-pointed Bethlehem stars atop every Christmas tree
+    const starW = Math.min(1, wYellow + wRainbow);
+    this.pineStarsMaterial.uniforms.uStarWeight.value = starW;
+    this.pineStarsMesh.visible = starW > 0.005;
+
+    // Pink & Rainbow combos: pink falling snow + a gentle, dreamy pink tint on the ground & tree snow!
+    const pinkSnowW = Math.min(1, wPink + wRainbow);
     this.ambientSnowMat.color
       .copy(this.whiteSnowFlakeColor)
-      .lerp(this.pinkSnowFlakeColor, wPink);
-    this.ambientSnowMat.size = THREE.MathUtils.lerp(0.28, 0.42, wPink);
-    this.ambientSnowMat.opacity = THREE.MathUtils.lerp(0.62, 0.94, wPink);
+      .lerp(this.pinkSnowFlakeColor, pinkSnowW);
+    this.ambientSnowMat.size = THREE.MathUtils.lerp(0.28, 0.44, pinkSnowW);
+    this.ambientSnowMat.opacity = THREE.MathUtils.lerp(0.62, 0.94, pinkSnowW);
 
     this.canopySnowMat.color
       .copy(this.whiteSnowFlakeColor)
-      .lerp(this.pinkSnowFlakeColor, wPink);
+      .lerp(this.pinkSnowFlakeColor, pinkSnowW);
 
-    // Subtle rose-pink blush on snowy ground, snow-draped pines, boulders & shrubs
+    // Subtle rose-pink blush on snowy ground, snow-draped pines, boulders & shrubs (both procedural & GLB)
     this.bankMat.color
       .copy(this.baseSnowTint)
-      .lerp(this.pinkSnowGroundTint, wPink * 0.72);
+      .lerp(this.pinkSnowGroundTint, pinkSnowW * 0.72);
     this.foliageMat.color
       .copy(this.baseSnowTint)
-      .lerp(this.pinkSnowGroundTint, wPink * 0.55);
+      .lerp(this.pinkSnowGroundTint, pinkSnowW * 0.55);
     this.boulderMat.color
       .copy(this.baseSnowTint)
-      .lerp(this.pinkSnowGroundTint, wPink * 0.5);
+      .lerp(this.pinkSnowGroundTint, pinkSnowW * 0.5);
     this.shrubMat.color
       .copy(this.baseSnowTint)
-      .lerp(this.pinkSnowGroundTint, wPink * 0.55);
+      .lerp(this.pinkSnowGroundTint, pinkSnowW * 0.55);
+    for (const im of this.glbTreeMeshes) {
+      (im.material as THREE.MeshPhysicalMaterial).color
+        .copy(this.baseSnowTint)
+        .lerp(this.pinkSnowGroundTint, pinkSnowW * 0.52);
+    }
+    for (const im of this.glbRockMeshes) {
+      (im.material as THREE.MeshPhysicalMaterial).color
+        .copy(this.baseSnowTint)
+        .lerp(this.pinkSnowGroundTint, pinkSnowW * 0.45);
+    }
+    for (const im of this.glbShrubMeshes) {
+      (im.material as THREE.MeshPhysicalMaterial).color
+        .copy(this.baseSnowTint)
+        .lerp(this.pinkSnowGroundTint, pinkSnowW * 0.5);
+    }
 
     // Subtle atmospheric moonlight tinting per combo
     this.sunLight.color.copy(this.baseSunColor);
@@ -1955,6 +2162,7 @@ export class RiverTrack {
           this.scratchScale.set(scaleXZ, scaleY, scaleXZ);
           this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
 
+          let treeApexHeight = 6.18;
           if (this.glbTreeMeshes.length > 0) {
             const vIdx =
               Math.abs(slot * 7 + k * 3 + (side > 0 ? 1 : 0)) %
@@ -1963,9 +2171,10 @@ export class RiverTrack {
               glbTreeCounts[vIdx]++,
               this.scratchMat
             );
-            // Match Christmas light spiral scale to the selected tree variant's height & cone width
+            // Match Christmas light spiral scale & tree topper height to the selected tree variant
             const lightScaleY = vIdx === 0 ? 1.0 : vIdx === 1 ? 0.9 : 0.8;
             const lightScaleXZ = vIdx === 0 ? 1.04 : vIdx === 1 ? 1.06 : 1.12;
+            treeApexHeight = vIdx === 0 ? 6.1 : vIdx === 1 ? 5.5 : 4.9;
             this.scratchScale.set(
               scaleXZ * lightScaleXZ,
               scaleY * lightScaleY,
@@ -1978,6 +2187,18 @@ export class RiverTrack {
             this.pineTrunkMesh.setMatrixAt(treeIdx, this.scratchMat);
             this.pineLightsMesh.setMatrixAt(treeIdx, this.scratchMat);
           }
+
+          // Place golden Christmas star right on the apex of every tree (tracking bass sway too!)
+          this.scratchScale.set(0, treeApexHeight * scaleY + 0.16, 0).applyQuaternion(this.scratchQuat);
+          this.scratchPos.set(
+            wx + this.scratchScale.x,
+            groundY - 0.15 + this.scratchScale.y,
+            wz + this.scratchScale.z
+          );
+          const starScale = 0.9 + scaleY * 0.32;
+          this.scratchScale.set(starScale, starScale, starScale);
+          this.scratchMat.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
+          this.pineStarsMesh.setMatrixAt(treeIdx, this.scratchMat);
           treeIdx++;
         }
 
@@ -2143,6 +2364,8 @@ export class RiverTrack {
     }
     this.pineLightsMesh.count = treeIdx;
     this.pineLightsMesh.instanceMatrix.needsUpdate = true;
+    this.pineStarsMesh.count = treeIdx;
+    this.pineStarsMesh.instanceMatrix.needsUpdate = true;
 
     if (this.glbRockMeshes.length > 0) {
       for (let i = 0; i < this.glbRockMeshes.length; i++) {

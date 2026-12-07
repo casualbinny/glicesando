@@ -870,20 +870,6 @@ function bootstrap(): void {
       onToggleFullscreen: () => {
         void toggleFullscreen();
       },
-      onReturnToMenu: () => {
-        soloAudioInput.stopCurrentSource();
-        if (selectedAudio === 'live') {
-          selectedAudio = 'none';
-          hud.setSelectedAudio('none');
-        }
-        if (isInMultiplayer()) {
-          leaveMultiplayerSession(true);
-        } else {
-          attractS = skater.state.s;
-          mode = 'solo';
-          hud.setMode('solo');
-        }
-      },
       onReturnToHome: () => {
         soloAudioInput.stopCurrentSource();
         if (selectedAudio === 'live') {

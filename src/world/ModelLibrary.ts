@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import type { AnimalKind } from '../game/SkaterAvatar';
+import {
+  AnimalRigInstance,
+  buildSkinnedAnimalTemplate,
+  instantiateAnimalRig,
+  RiggedAnimalId,
+  SkinnedAnimalTemplate,
+} from '../game/AnimalRig';
 
 export type PropAssetId =
   | 'lamp'
@@ -32,6 +39,7 @@ export interface InstancedPropAsset {
 const templateCache = new Map<string, THREE.Group | null>();
 const inflightCache = new Map<string, Promise<THREE.Group | null>>();
 const propCache = new Map<PropAssetId, InstancedPropAsset | null>();
+const skinnedTemplateCache = new Map<RiggedAnimalId, SkinnedAnimalTemplate | null>();
 
 let sharedLoader: GLTFLoader | null = null;
 
@@ -164,6 +172,39 @@ async function loadRawTemplate(
 
   inflightCache.set(id, promise);
   return promise;
+}
+
+/**
+ * Preloads and caches the auto-skinned template for a skater or critter animal.
+ * Skin weights are computed once per species; all spawned instances share the geometry.
+ */
+export async function preloadRiggedAnimalTemplate(
+  id: RiggedAnimalId
+): Promise<SkinnedAnimalTemplate | null> {
+  if (skinnedTemplateCache.has(id)) {
+    return skinnedTemplateCache.get(id) ?? null;
+  }
+  const tpl = await loadRawTemplate(id, true);
+  if (!tpl) {
+    skinnedTemplateCache.set(id, null);
+    return null;
+  }
+  const skinned = buildSkinnedAnimalTemplate(tpl, id);
+  skinnedTemplateCache.set(id, skinned);
+  return skinned;
+}
+
+/**
+ * Instantiates an independent rigged SkinnedMesh (own 10-bone Skeleton + cloned materials)
+ * for a skater animal or the snowball-throwing squirrel.
+ */
+export async function loadRiggedAnimal(
+  id: RiggedAnimalId,
+  liftAboveIce = true
+): Promise<AnimalRigInstance | null> {
+  const skinned = await preloadRiggedAnimalTemplate(id);
+  if (!skinned) return null;
+  return instantiateAnimalRig(id, skinned, liftAboveIce);
 }
 
 /**

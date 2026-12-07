@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { RAINBOW_BANDS } from '../audio/BandPalette';
-import { loadSkaterModel } from '../world/ModelLibrary';
+import { loadRiggedAnimal } from '../world/ModelLibrary';
 import { BladeWorldPositions } from '../world/WakeMesh';
 import { SplineSample } from '../world/RiverSpline';
+import { AnimalRigInstance, SkateFitProfile } from './AnimalRig';
+import { SkaterAnimator } from './SkaterAnimator';
 import { REGULAR_STANCE_HALF_WIDTH, SkaterState } from './SkaterController';
 
 export type AnimalKind =
@@ -143,7 +145,9 @@ export class SkaterAvatar {
   private leftFootRig: THREE.Group | null = null;
   private rightFootRig: THREE.Group | null = null;
   private headGroup: THREE.Object3D | null = null;
-  private glbBodyPivot: THREE.Group | null = null;
+  private animalRig: AnimalRigInstance | null = null;
+  private readonly skaterAnimator = new SkaterAnimator();
+  private skateDisposables: Array<{ dispose(): void }> = [];
   private glbMaterials: THREE.MeshPhysicalMaterial[] = [];
   private modelLoadVersion = 0;
   private animalKind: AnimalKind = 'penguin';
@@ -203,9 +207,11 @@ export class SkaterAvatar {
 
   // Shared high-craft stylized PBR materials
   private readonly matBlade = new THREE.MeshStandardMaterial({
-    color: 0xf4f9ff,
-    roughness: 0.08,
-    metalness: 0.96,
+    color: 0xf4faff,
+    emissive: 0x4b6c90,
+    emissiveIntensity: 0.34,
+    roughness: 0.14,
+    metalness: 0.55,
   });
   private readonly matBootSole = new THREE.MeshStandardMaterial({
     color: 0x151b26,
@@ -574,7 +580,8 @@ export class SkaterAvatar {
     this.leftFootRig = null;
     this.rightFootRig = null;
     this.headGroup = null;
-    this.glbBodyPivot = null;
+    this.animalRig = null;
+    this.skaterAnimator.reset();
     this.glbMaterials = [];
 
     this.applyScarfTheme(kind);
@@ -606,25 +613,201 @@ export class SkaterAvatar {
         break;
     }
 
-    // Asynchronously upgrade to the high-craft textured GLB model when available
-    void loadSkaterModel(kind).then((glb) => {
-      if (!glb || this.modelLoadVersion !== loadVersion) {
-        if (glb) {
-          glb.traverse((obj) => {
-            if ((obj as THREE.Mesh).isMesh) {
-              const m = (obj as THREE.Mesh).material;
-              if (Array.isArray(m)) m.forEach((x) => x.dispose());
-              else m?.dispose();
-            }
-          });
-        }
+    // Asynchronously upgrade to the rigged, auto-skinned textured GLB model when available
+    void loadRiggedAnimal(kind, true).then((rig) => {
+      if (!rig || this.modelLoadVersion !== loadVersion) {
+        rig?.dispose();
         return;
       }
-      this.mountGlbSkater(kind, glb);
+      this.mountRiggedSkater(rig);
     });
   }
 
-  private mountGlbSkater(kind: AnimalKind, glb: THREE.Group): void {
+  /**
+   * Builds a high-craft sculpted winter ice skate boot (contoured lathe ankle, rounded
+   * leather vamp, stitched heel, criss-cross X-laces, plush fur collar) + gleaming curved
+   * steel blade, scaled in world meters for mounting onto a sole-level skate socket.
+   */
+  private buildFittedSkateAssembly(skate: SkateFitProfile): {
+    assembly: THREE.Group;
+    bladeTracker: THREE.Group;
+  } {
+    const assembly = new THREE.Group();
+    const len = skate.bladeLength;
+    const halfL = len * 0.5;
+
+    // Gleaming curved figure/speed steel blade resting flush on y = 0
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(-halfL, 0.0);
+    bladeShape.lineTo(halfL - 0.09, 0.0);
+    bladeShape.quadraticCurveTo(halfL + 0.035, 0.014, halfL + 0.072, 0.118);
+    bladeShape.lineTo(halfL + 0.022, 0.132);
+    bladeShape.quadraticCurveTo(halfL - 0.03, 0.058, halfL - 0.11, 0.058);
+    bladeShape.lineTo(-halfL + 0.035, 0.058);
+    bladeShape.quadraticCurveTo(-halfL - 0.018, 0.058, -halfL, 0.0);
+
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+      depth: 0.026,
+      bevelEnabled: true,
+      bevelThickness: 0.004,
+      bevelSize: 0.003,
+      bevelSegments: 2,
+    });
+    bladeGeo.rotateY(Math.PI / 2);
+    bladeGeo.translate(-0.013, 0.0, 0);
+    this.skateDisposables.push(bladeGeo);
+
+    const bladeMesh = new THREE.Mesh(bladeGeo, this.matBlade);
+    assembly.add(bladeMesh);
+
+    // Tapered chrome chassis stanchions
+    const postGeo = new THREE.CylinderGeometry(0.022, 0.015, 0.076, 10);
+    this.skateDisposables.push(postGeo);
+    const postOffsets =
+      skate.bootZOffsets.length > 1
+        ? [-len * 0.36, -len * 0.12, len * 0.12, len * 0.36]
+        : [-len * 0.21, len * 0.21];
+    for (const zOff of postOffsets) {
+      const post = new THREE.Mesh(postGeo, this.matBlade);
+      post.position.set(0, 0.088, zOff);
+      assembly.add(post);
+    }
+
+    if (skate.bladeOnly) {
+      // GLB already wears sculpted boots (e.g. arctic_owl); mount a sleek mounting plate + blade only
+      const plateGeo = new THREE.CylinderGeometry(0.086 * skate.bootScale, 0.09 * skate.bootScale, 0.028, 16);
+      plateGeo.scale(0.86, 1, 1.5);
+      const plateMat = new THREE.MeshStandardMaterial({
+        color: 0x222938,
+        roughness: 0.55,
+        metalness: 0.14,
+      });
+      this.skateDisposables.push(plateGeo, plateMat);
+      const plate = new THREE.Mesh(plateGeo, plateMat);
+      plate.position.set(0, 0.115, -0.01);
+      assembly.add(plate);
+
+      const bladeTracker = new THREE.Group();
+      bladeTracker.position.set(0, 0, 0);
+      assembly.add(bladeTracker);
+      return { assembly, bladeTracker };
+    }
+
+    // Soft winter-suede boot & plush shearling cuff matching the animal's palette
+    const bootMat = new THREE.MeshPhysicalMaterial({
+      color: skate.bootHex,
+      roughness: 0.54,
+      metalness: 0.04,
+      sheen: 0.65,
+      sheenRoughness: 0.5,
+      sheenColor: new THREE.Color(0xdcf2ff),
+    });
+    const soleMat = new THREE.MeshStandardMaterial({
+      color: 0x222938,
+      roughness: 0.58,
+      metalness: 0.12,
+    });
+    const cuffMat = new THREE.MeshPhysicalMaterial({
+      color: skate.cuffHex,
+      roughness: 0.88,
+      metalness: 0.0,
+      sheen: 0.9,
+      sheenRoughness: 0.45,
+      sheenColor: new THREE.Color(0xf0f9ff),
+    });
+    const eyeletMat = new THREE.MeshStandardMaterial({
+      color: 0xe6c87a,
+      roughness: 0.3,
+      metalness: 0.72,
+    });
+    this.skateDisposables.push(bootMat, soleMat, cuffMat, eyeletMat);
+
+    const bs = skate.bootScale;
+
+    // Rounded contoured sole plate (Capsule-like extruded shape)
+    const soleGeo = new THREE.CylinderGeometry(0.092 * bs, 0.098 * bs, 0.036, 16);
+    soleGeo.scale(0.88, 1, 1.55);
+
+    // Contoured tapered ankle shaft via LatheGeometry (sleek curve instead of stiff cylinder)
+    const shaftPts = [
+      new THREE.Vector2(0.095 * bs, 0.0),
+      new THREE.Vector2(0.086 * bs, 0.055 * bs),
+      new THREE.Vector2(0.092 * bs, 0.115 * bs),
+      new THREE.Vector2(0.102 * bs, 0.145 * bs),
+    ];
+    const shaftGeo = new THREE.LatheGeometry(shaftPts, 16);
+    const toeGeo = new THREE.SphereGeometry(0.086 * bs, 16, 12);
+    const heelGeo = new THREE.SphereGeometry(0.072 * bs, 12, 10);
+    const laceGeo = new THREE.BoxGeometry(0.072 * bs, 0.011, 0.012);
+    const eyeletGeo = new THREE.SphereGeometry(0.008 * bs, 6, 6);
+    const cuffGeo = new THREE.TorusGeometry(0.092 * bs, 0.028 * bs, 10, 18);
+    this.skateDisposables.push(
+      soleGeo,
+      shaftGeo,
+      toeGeo,
+      heelGeo,
+      laceGeo,
+      eyeletGeo,
+      cuffGeo
+    );
+
+    for (const bz of skate.bootZOffsets) {
+      const bootGroup = new THREE.Group();
+      bootGroup.position.set(0, 0, bz);
+
+      const sole = new THREE.Mesh(soleGeo, soleMat);
+      sole.position.set(0, 0.122, -0.02 * bs);
+      bootGroup.add(sole);
+
+      const shaft = new THREE.Mesh(shaftGeo, bootMat);
+      shaft.position.set(0, 0.132, 0.015 * bs);
+      bootGroup.add(shaft);
+
+      const toe = new THREE.Mesh(toeGeo, bootMat);
+      toe.scale.set(0.9, 0.68, 1.42);
+      toe.position.set(0, 0.168, -0.078 * bs);
+      bootGroup.add(toe);
+
+      const heel = new THREE.Mesh(heelGeo, bootMat);
+      heel.scale.set(0.96, 0.78, 0.9);
+      heel.position.set(0, 0.165, 0.068 * bs);
+      bootGroup.add(heel);
+
+      // Criss-cross X-laces & tiny brass eyelets down the vamp
+      for (let l = 0; l < 3; l++) {
+        const ly = 0.188 + l * 0.024 * bs;
+        const lz = (-0.066 - (2 - l) * 0.015) * bs;
+        for (const diag of [-0.34, 0.34]) {
+          const lace = new THREE.Mesh(laceGeo, this.matBootLace);
+          lace.position.set(0, ly, lz);
+          lace.rotation.z = diag;
+          bootGroup.add(lace);
+        }
+        for (const side of [-1, 1]) {
+          const eye = new THREE.Mesh(eyeletGeo, eyeletMat);
+          eye.position.set(side * 0.036 * bs, ly, lz + 0.004);
+          bootGroup.add(eye);
+        }
+      }
+
+      // Soft shearling fur collar cuff hiding the ankle-to-boot seam cleanly
+      const cuff = new THREE.Mesh(cuffGeo, cuffMat);
+      cuff.rotation.x = Math.PI / 2;
+      cuff.scale.set(1.0, 1.06, 0.88);
+      cuff.position.set(0, 0.268, 0.012 * bs);
+      bootGroup.add(cuff);
+
+      assembly.add(bootGroup);
+    }
+
+    const bladeTracker = new THREE.Group();
+    bladeTracker.position.set(0, 0, 0);
+    assembly.add(bladeTracker);
+
+    return { assembly, bladeTracker };
+  }
+
+  private mountRiggedSkater(rig: AnimalRigInstance): void {
     this.disposeCurrentModel();
     this.modelHost.clear();
     this.scarfRibbons = [];
@@ -632,60 +815,55 @@ export class SkaterAvatar {
     this.leftWingPivot = null;
     this.rightWingPivot = null;
     this.headGroup = null;
-    this.glbMaterials = [];
+    this.animalRig = rig;
+    this.glbMaterials = rig.materials;
+    this.skaterAnimator.reset();
 
-    const hasBuiltInSkates = kind === 'seal';
-    if (hasBuiltInSkates) {
-      // Seal GLB already wears laced ice skates; attach invisible blade trackers for WakeMesh
-      const leftRig = new THREE.Group();
-      leftRig.position.set(-REGULAR_STANCE_HALF_WIDTH, 0, 0);
-      const rightRig = new THREE.Group();
-      rightRig.position.set(REGULAR_STANCE_HALF_WIDTH, 0, 0);
-      this.modelHost.add(leftRig, rightRig);
-      this.leftFootRig = leftRig;
-      this.rightFootRig = rightRig;
+    const { profile, sockets } = rig;
+    const invScale = 1 / profile.worldScale;
+    const skateOffsetY = -profile.skate.modelLiftY * invScale;
+
+    if (profile.hasBuiltInSkates) {
+      // Seal GLB already has laced skates; attach blade trackers directly to sole sockets
+      const leftTracker = new THREE.Group();
+      leftTracker.position.set(0, skateOffsetY, 0);
+      sockets.leftSkate.add(leftTracker);
+
+      const rightTracker = new THREE.Group();
+      rightTracker.position.set(0, skateOffsetY, 0);
+      sockets.rightSkate.add(rightTracker);
+
+      this.leftFootRig = leftTracker;
+      this.rightFootRig = rightTracker;
     } else {
-      this.addCurvedSkates(0.66, false);
+      const leftSkate = this.buildFittedSkateAssembly(profile.skate);
+      leftSkate.assembly.position.set(0, skateOffsetY, 0);
+      leftSkate.assembly.scale.setScalar(invScale);
+      sockets.leftSkate.add(leftSkate.assembly);
+
+      const rightSkate = this.buildFittedSkateAssembly(profile.skate);
+      rightSkate.assembly.position.set(0, skateOffsetY, 0);
+      rightSkate.assembly.scale.setScalar(invScale);
+      sockets.rightSkate.add(rightSkate.assembly);
+
+      this.leftFootRig = leftSkate.bladeTracker;
+      this.rightFootRig = rightSkate.bladeTracker;
     }
 
-    const scaleByKind: Record<AnimalKind, number> = {
-      penguin: 1.54,
-      polar_bear: 1.62,
-      seal: 1.46,
-      reindeer: 1.68,
-      arctic_fox: 1.62,
-      arctic_wolf: 1.56,
-      arctic_bunny: 1.72,
-      arctic_owl: 1.5,
-    };
-
-    const pivot = new THREE.Group();
-    pivot.position.set(0, hasBuiltInSkates ? 0.01 : 0.11, 0);
-    const s = scaleByKind[kind];
-    glb.scale.setScalar(s);
-    pivot.add(glb);
-    this.modelHost.add(pivot);
-    this.glbBodyPivot = pivot;
-
-    glb.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const mat = (obj as THREE.Mesh).material;
-        const list = Array.isArray(mat) ? mat : [mat];
-        for (const m of list) {
-          if (m instanceof THREE.MeshPhysicalMaterial) {
-            this.glbMaterials.push(m);
-          }
-        }
-      }
-    });
+    this.modelHost.add(rig.root);
   }
 
   private disposeCurrentModel(): void {
     for (const r of this.scarfRibbons) {
       r.geo.dispose();
     }
-    for (const m of this.glbMaterials) {
-      m.dispose();
+    for (const d of this.skateDisposables) {
+      d.dispose();
+    }
+    this.skateDisposables = [];
+    if (this.animalRig) {
+      this.animalRig.dispose();
+      this.animalRig = null;
     }
     this.glbMaterials = [];
   }
@@ -2288,19 +2466,22 @@ export class SkaterAvatar {
 
     this.root.rotation.set(0, -state.worldHeading, 0);
 
-    const tuckPitch = -0.24 * state.tuckBlend;
-    const tuckDropY = -0.05 * state.tuckBlend;
+    const hasRig = this.animalRig !== null;
+    const tuckPitch = hasRig ? 0 : -0.24 * state.tuckBlend;
+    const tuckDropY = hasRig ? 0 : -0.05 * state.tuckBlend;
     this.bodyRig.rotation.z = -state.leanAngleRad;
     this.bodyRig.rotation.x = tuckPitch;
 
-    if (this.leftFootRig && this.rightFootRig) {
+    if (!hasRig && this.leftFootRig && this.rightFootRig) {
       const span = state.bladeHalfSpan;
       const tb = state.tuckBlend;
       this.leftFootRig.position.set(-span, 0, -0.22 * tb);
       this.rightFootRig.position.set(span, 0, 0.24 * tb);
     }
 
-    const glideBob = Math.sin(state.glidePhase) * 0.02;
+    const glideBob = hasRig ? 0 : Math.sin(state.glidePhase) * 0.02;
+    let showcaseActive = false;
+    let showcaseProgress = 0;
 
     if (state.trickKind !== 'none' && state.trickTimer > 0) {
       const progress = 1 - state.trickTimer / Math.max(0.01, state.trickDuration);
@@ -2362,6 +2543,8 @@ export class SkaterAvatar {
       this.showcaseTwizzleTimer = Math.max(0, this.showcaseTwizzleTimer - dt);
       const p =
         1 - this.showcaseTwizzleTimer / Math.max(0.01, this.showcaseTwizzleDuration);
+      showcaseActive = true;
+      showcaseProgress = p;
       const smooth = (u: number) => u * u * (3 - 2 * u);
 
       let yaw = 0;
@@ -2437,20 +2620,13 @@ export class SkaterAvatar {
       }
     }
 
-    // Lively squash-and-stretch, skating stride sway & crouch on textured GLB skaters
-    if (this.glbBodyPivot) {
-      const speedNorm = THREE.MathUtils.clamp(state.speed / 28, 0, 1.3);
-      const stride = Math.sin(t * (5.2 + speedNorm * 4.0));
-      const squashY = state.tucking
-        ? 0.9
-        : 1.0 + Math.abs(stride) * 0.025 * speedNorm;
-      const squashXZ = state.tucking ? 1.06 : 1.0 / Math.sqrt(squashY);
-      this.glbBodyPivot.scale.set(squashXZ, squashY, squashXZ);
-      this.glbBodyPivot.rotation.set(
-        state.tucking ? -0.14 : -0.04 * speedNorm,
-        THREE.MathUtils.clamp(-state.lateralVel * 0.022, -0.22, 0.22),
-        stride * 0.045 * speedNorm
-      );
+    // Full skeletal procedural animation for rigged GLB skaters (fitted skates, inline glide, poses)
+    if (this.animalRig) {
+      this.skaterAnimator.update(this.animalRig, dt, state, {
+        showcaseActive,
+        showcaseProgress,
+        timeSec: t,
+      });
     }
 
     // Slipstream shoulder ribbons

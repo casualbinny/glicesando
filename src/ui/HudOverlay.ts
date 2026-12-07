@@ -9,13 +9,23 @@ import {
 } from './AnimalAvatars';
 import { SlateDropdown } from './SlateDropdown';
 
+function isLocalHostEnv(): boolean {
+  const isDev =
+    typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV);
+  if (isDev) return true;
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
 function resolveKofiUrl(): string | null {
   const raw =
     typeof import.meta !== 'undefined'
       ? (import.meta.env?.VITE_KOFI_URL as string | undefined)
       : undefined;
   const checked = validateStreamUrl(raw, true);
-  return checked.valid && checked.url ? checked.url : null;
+  if (checked.valid && checked.url) return checked.url;
+  return isLocalHostEnv() ? 'https://ko-fi.com' : null;
 }
 
 function createKofiButton(kofiUrl: string): HTMLAnchorElement {
@@ -90,7 +100,6 @@ export interface HudCallbacks {
   onSelectAnimal: (animal: AnimalKind) => void;
   onTogglePause: () => void;
   onToggleFullscreen: () => void;
-  onReturnToMenu: () => void;
   onReturnToHome: () => void;
   onResetMultiplayerRace?: () => void;
   onSpeedUnitChange: (unit: SpeedUnit) => void;
@@ -130,9 +139,8 @@ export class HudOverlay {
   private readonly pauseOverlay: HTMLDivElement;
   private readonly pauseTitleEl: HTMLHeadingElement;
   private readonly pauseCloseBtn: HTMLButtonElement;
-  private readonly pauseAnimalPickerEl: HTMLDivElement;
   private readonly pauseResetRaceBtn: HTMLButtonElement;
-  private readonly pauseSwitchBtn: HTMLButtonElement;
+  private readonly pauseResumeBtn: HTMLButtonElement;
   private readonly pauseExitHomeBtn: HTMLButtonElement;
   private readonly dropBanner: HTMLDivElement;
   private readonly warningEl: HTMLDivElement;
@@ -860,23 +868,12 @@ export class HudOverlay {
     // Toggle Rows
     const settingsToggles = this.createSettingsControls(initialTuning, callbacks);
 
-    // Compact skater switcher (visible in Solo pause)
-    this.pauseAnimalPickerEl = document.createElement('div');
-    this.pauseAnimalPickerEl.className = 'settings-compact-skaters';
-    const pauseSkaterTag = document.createElement('span');
-    pauseSkaterTag.className = 'mono-tag muted';
-    pauseSkaterTag.textContent = 'SWAP SKATER';
-    this.pauseAnimalPickerEl.append(
-      pauseSkaterTag,
-      this.createAnimalPicker(initialTuning.animal, callbacks.onSelectAnimal)
-    );
-
     const subActions = document.createElement('div');
     subActions.className = 'settings-sub-actions';
 
     this.pauseResetRaceBtn = document.createElement('button');
     this.pauseResetRaceBtn.type = 'button';
-    this.pauseResetRaceBtn.className = 'btn-arcade btn-arcade-secondary';
+    this.pauseResetRaceBtn.className = 'btn-pill-ghost';
     this.pauseResetRaceBtn.style.width = '100%';
     this.pauseResetRaceBtn.style.display = 'none';
     this.pauseResetRaceBtn.append(createMaterialIcon('restart_alt', 'icon-md'));
@@ -887,17 +884,16 @@ export class HudOverlay {
       callbacks.onResetMultiplayerRace?.();
     });
 
-    this.pauseSwitchBtn = document.createElement('button');
-    this.pauseSwitchBtn.type = 'button';
-    this.pauseSwitchBtn.className = 'btn-pill-ghost';
-    this.pauseSwitchBtn.style.width = '100%';
-    this.pauseSwitchBtn.append(createMaterialIcon('audio_file', 'icon-md'));
-    const switchText = document.createElement('span');
-    switchText.textContent = 'Switch Audio Source';
-    this.pauseSwitchBtn.append(switchText);
-    this.pauseSwitchBtn.addEventListener('click', () => {
-      this.setSoloStep('audio', false);
-      callbacks.onReturnToMenu();
+    this.pauseResumeBtn = document.createElement('button');
+    this.pauseResumeBtn.type = 'button';
+    this.pauseResumeBtn.className = 'btn-arcade btn-arcade-secondary';
+    this.pauseResumeBtn.style.width = '100%';
+    this.pauseResumeBtn.append(createMaterialIcon('play_arrow', 'icon-md'));
+    const resumeText = document.createElement('span');
+    resumeText.textContent = 'RESUME TO GAME';
+    this.pauseResumeBtn.append(resumeText);
+    this.pauseResumeBtn.addEventListener('click', () => {
+      callbacks.onTogglePause();
     });
 
     this.pauseExitHomeBtn = document.createElement('button');
@@ -915,14 +911,13 @@ export class HudOverlay {
 
     subActions.append(
       this.pauseResetRaceBtn,
-      this.pauseSwitchBtn,
+      this.pauseResumeBtn,
       this.pauseExitHomeBtn
     );
 
     pausePanel.append(
       pauseHeader,
       settingsToggles,
-      this.pauseAnimalPickerEl,
       subActions
     );
 
@@ -1553,33 +1548,29 @@ export class HudOverlay {
       this.pauseTitleEl.textContent = 'SETTINGS';
       this.pauseCloseBtn.setAttribute('aria-label', 'Close settings');
       this.pauseCloseBtn.title = 'Close';
-      this.pauseAnimalPickerEl.style.display = 'none';
       this.pauseResetRaceBtn.style.display = 'none';
-      this.pauseSwitchBtn.style.display = 'none';
+      this.pauseResumeBtn.style.display = 'none';
       this.pauseExitHomeBtn.style.display = 'none';
     } else if (ctx === 'mp_host_settings') {
       this.pauseTitleEl.textContent = 'SETTINGS';
       this.pauseCloseBtn.setAttribute('aria-label', 'Resume game');
       this.pauseCloseBtn.title = 'Resume';
-      this.pauseAnimalPickerEl.style.display = 'none';
       this.pauseResetRaceBtn.style.display = '';
-      this.pauseSwitchBtn.style.display = 'none';
+      this.pauseResumeBtn.style.display = '';
       this.pauseExitHomeBtn.style.display = '';
     } else if (ctx === 'mp_guest_settings') {
       this.pauseTitleEl.textContent = 'SETTINGS';
       this.pauseCloseBtn.setAttribute('aria-label', 'Resume game');
       this.pauseCloseBtn.title = 'Resume';
-      this.pauseAnimalPickerEl.style.display = 'none';
       this.pauseResetRaceBtn.style.display = 'none';
-      this.pauseSwitchBtn.style.display = 'none';
+      this.pauseResumeBtn.style.display = '';
       this.pauseExitHomeBtn.style.display = '';
     } else {
       this.pauseTitleEl.textContent = 'SETTINGS';
       this.pauseCloseBtn.setAttribute('aria-label', 'Resume game');
       this.pauseCloseBtn.title = 'Resume';
-      this.pauseAnimalPickerEl.style.display = '';
       this.pauseResetRaceBtn.style.display = 'none';
-      this.pauseSwitchBtn.style.display = '';
+      this.pauseResumeBtn.style.display = '';
       this.pauseExitHomeBtn.style.display = '';
     }
   }

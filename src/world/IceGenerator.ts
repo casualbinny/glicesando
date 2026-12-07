@@ -3,12 +3,18 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { AudioFeatures } from '../audio/AudioAnalyzer';
 import { RAINBOW_BANDS } from '../audio/BandPalette';
 import {
+  AnimalRigInstance,
+  instantiateAnimalRig,
+  SkinnedAnimalTemplate,
+} from '../game/AnimalRig';
+import {
   REGULAR_STANCE_HALF_WIDTH,
   SKATER_BANK_MARGIN,
   TUCK_TRAIL_HALF_WIDTH,
 } from '../game/SkaterController';
+import { updateSquirrelThrowPose } from '../game/SquirrelAnimator';
 import { SharedOrbSpawn } from '../net/protocol';
-import { InstancedPropAsset, loadInstancedProp } from './ModelLibrary';
+import { preloadRiggedAnimalTemplate } from './ModelLibrary';
 import { ProceduralTextureSet } from './ProceduralTextures';
 import { RiverSpline, SplineSample } from './RiverSpline';
 import { FrontTreeAnchor } from './RiverTrack';
@@ -75,6 +81,8 @@ interface TreeCritter {
   rightArm: THREE.Object3D | null;
   leftEar: THREE.Object3D | null;
   rightEar: THREE.Object3D | null;
+  rig: AnimalRigInstance | null;
+  heldSnowball: THREE.Mesh | null;
   isGlb: boolean;
   // Pending snowball launch once critter pops out of the tree branches
   thrown: boolean;
@@ -361,7 +369,7 @@ export class IceGenerator {
   private readonly critterEyeGeo = new THREE.SphereGeometry(0.048, 6, 6);
   private readonly critterCheekGeo = new THREE.SphereGeometry(0.055, 6, 6);
   private readonly critterScarfGeo = new THREE.TorusGeometry(0.26, 0.065, 6, 12);
-  private squirrelAsset: InstancedPropAsset | null = null;
+  private squirrelTemplate: SkinnedAnimalTemplate | null = null;
 
   private readonly critterFurMat = new THREE.MeshStandardMaterial({
     color: 0xf4f9ff,
@@ -553,10 +561,10 @@ export class IceGenerator {
 
     scene.add(this.group);
 
-    // Preload textured squirrel GLB for the snowball-throwing tree critter
-    void loadInstancedProp('squirrel').then((asset) => {
-      if (asset) {
-        this.squirrelAsset = asset;
+    // Preload auto-skinned squirrel GLB template for articulated snowball throws
+    void preloadRiggedAnimalTemplate('squirrel').then((tpl) => {
+      if (tpl) {
+        this.squirrelTemplate = tpl;
       }
     });
   }
@@ -564,6 +572,7 @@ export class IceGenerator {
   reset(): void {
     for (const c of this.critters) {
       this.group.remove(c.root);
+      c.rig?.dispose();
     }
     this.critters.length = 0;
 
@@ -693,6 +702,7 @@ export class IceGenerator {
       const c = this.critters[i];
       if (c.orbId === orbId && !c.thrown) {
         c.thrown = true; // cancel pending snowball throw
+        if (c.heldSnowball) c.heldSnowball.visible = false;
         return true;
       }
     }
@@ -1113,18 +1123,23 @@ export class IceGenerator {
     let rightArm: THREE.Object3D | null = null;
     let leftEar: THREE.Object3D | null = null;
     let rightEar: THREE.Object3D | null = null;
+    let rig: AnimalRigInstance | null = null;
+    let heldSnowball: THREE.Mesh | null = null;
     let isGlb = false;
 
-    if (this.squirrelAsset) {
+    if (this.squirrelTemplate) {
       isGlb = true;
-      const squirrelMesh = new THREE.Mesh(
-        this.squirrelAsset.geometry,
-        this.squirrelAsset.material
-      );
+      rig = instantiateAnimalRig('squirrel', this.squirrelTemplate, false);
       // Squirrel GLB faces -Z; rotate PI so it faces +Z (inward toward the skater on the river)
-      squirrelMesh.rotation.y = Math.PI;
-      squirrelMesh.scale.setScalar(1.42);
-      bodyGroup.add(squirrelMesh);
+      rig.root.rotation.y = Math.PI;
+      bodyGroup.add(rig.root);
+
+      // Attach glowing colored snowball directly to the squirrel's right mitten bone during wind-up
+      heldSnowball = new THREE.Mesh(this.snowballGeo, this.snowballMats[bandIndex]);
+      const invS = 1 / rig.profile.worldScale;
+      heldSnowball.scale.setScalar(invS * 0.92);
+      heldSnowball.position.set(0.02, 0.03, -0.02);
+      rig.bones.rightHand.add(heldSnowball);
     } else {
       const bodyMesh = new THREE.Mesh(this.critterBodyGeo, this.critterFurMat);
       bodyMesh.position.y = 0.36;
@@ -1204,6 +1219,8 @@ export class IceGenerator {
       rightArm,
       leftEar,
       rightEar,
+      rig,
+      heldSnowball,
       isGlb,
       thrown: false,
       bandIndex,
@@ -1247,44 +1264,61 @@ export class IceGenerator {
       c.age += dt;
 
       if (c.age < CRITTER_POP_SEC) {
-        // Spring swiftly OUT from inside the pine branches
+        // Spring swiftly OUT from inside the pine branches while winding up
         const t = c.age / CRITTER_POP_SEC;
         const easeOut = 1 - Math.pow(1 - t, 3);
         c.body.position.z = easeOut * c.popOutDist;
-        c.body.position.y = Math.sin(t * Math.PI) * 0.25;
+        c.body.position.y = Math.sin(t * Math.PI) * 0.22;
         c.body.scale.setScalar(0.2 + 0.8 * easeOut);
-        if (c.isGlb) {
-          // Wind-up lean back before hurling the snow orb
-          c.body.rotation.x = -0.22 * easeOut;
-          c.body.rotation.z = 0;
+        if (c.rig) {
+          c.body.rotation.set(0, 0, 0);
+          updateSquirrelThrowPose(c.rig, c.age, CRITTER_POP_SEC);
         } else if (c.leftArm && c.rightArm) {
           c.leftArm.rotation.x = -2.2 * easeOut;
           c.rightArm.rotation.x = -2.2 * easeOut;
         }
-      } else if (c.age < CRITTER_POP_SEC + 0.22) {
-        // Launch snow orb right at pop-out peak & follow through
+      } else if (c.age < CRITTER_POP_SEC + 0.24) {
+        // Launch snow orb right at pop-out peak directly from the squirrel's paw & whip follow-through
+        c.body.position.z = c.popOutDist;
+        c.body.position.y = 0;
+        c.body.scale.setScalar(1.0);
+        if (c.rig) {
+          c.body.rotation.set(0, 0, 0);
+          updateSquirrelThrowPose(c.rig, c.age, CRITTER_POP_SEC);
+        }
         if (!c.thrown) {
           c.thrown = true;
+          if (c.rig) {
+            c.root.updateMatrixWorld(true);
+            c.rig.bones.rightHand.getWorldPosition(this.scratchVec);
+            c.launchWorldX = this.scratchVec.x;
+            c.launchWorldY = this.scratchVec.y;
+            c.launchWorldZ = this.scratchVec.z;
+          }
+          if (c.heldSnowball) {
+            c.heldSnowball.visible = false;
+          }
           this.launchSnowballFromCritter(c);
         }
-        const t = (c.age - CRITTER_POP_SEC) / 0.22;
-        const swing = Math.cos(t * Math.PI * 0.5);
-        c.body.position.z = c.popOutDist;
-        c.body.scale.setScalar(1.0);
-        c.body.rotation.x = 0.34 * swing;
-        if (!c.isGlb && c.leftArm && c.rightArm) {
-          c.leftArm.rotation.x = -2.2 * swing + 0.4;
-          c.rightArm.rotation.x = -2.2 * swing + 0.4;
+        if (!c.rig) {
+          const t = (c.age - CRITTER_POP_SEC) / 0.24;
+          const swing = Math.cos(t * Math.PI * 0.5);
+          c.body.rotation.x = 0.34 * swing;
+          if (c.leftArm && c.rightArm) {
+            c.leftArm.rotation.x = -2.2 * swing + 0.4;
+            c.rightArm.rotation.x = -2.2 * swing + 0.4;
+          }
         }
       } else if (c.age < 1.15) {
-        // Playful little peek & happy wiggle on the tree branch
+        // Playful victory hop, paw wave & bushy tail wag on the tree branch
         const wave = Math.sin(c.age * 9.0);
         c.body.position.z = c.popOutDist;
         c.body.position.y = Math.abs(Math.sin(c.age * 5.5)) * 0.12;
         c.body.rotation.x = 0;
         c.body.scale.setScalar(1.0);
-        if (c.isGlb) {
-          c.body.rotation.z = wave * 0.14;
+        if (c.rig) {
+          c.body.rotation.z = 0;
+          updateSquirrelThrowPose(c.rig, c.age, CRITTER_POP_SEC);
         } else if (c.leftArm && c.rightArm && c.leftEar && c.rightEar) {
           c.leftArm.rotation.x = -0.35;
           c.rightArm.rotation.x = -1.7 + wave * 0.35;
@@ -1298,14 +1332,19 @@ export class IceGenerator {
         c.body.position.z = c.popOutDist * (1 - easeIn);
         c.body.rotation.z = 0;
         c.body.scale.setScalar(Math.max(0.05, 1 - easeIn * 0.92));
+        if (c.rig) {
+          updateSquirrelThrowPose(c.rig, c.age, CRITTER_POP_SEC);
+        }
       } else {
         this.group.remove(c.root);
+        c.rig?.dispose();
         this.critters.splice(i, 1);
         continue;
       }
 
       if (c.s < minRetainS) {
         this.group.remove(c.root);
+        c.rig?.dispose();
         this.critters.splice(i, 1);
       }
     }

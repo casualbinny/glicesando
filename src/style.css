@@ -299,6 +299,20 @@ canvas {
   gap: var(--gutter-sm);
 }
 
+.utility-controls .btn-pill-ghost {
+  height: 32px;
+  padding: 0 12px;
+}
+
+.utility-controls .btn-icon-circle {
+  width: 32px;
+  height: 32px;
+}
+
+.utility-controls .btn-icon-circle .icon-md {
+  font-size: 17px;
+}
+
 /* ==========================================================================
    Typography Helpers
    ========================================================================== */
@@ -1531,7 +1545,8 @@ canvas {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 6px 14px;
+  height: 32px;
+  padding: 0 14px;
   border-radius: var(--radius-full);
   background: var(--surface-low);
   border: 1px solid var(--outline-variant);
@@ -1539,7 +1554,9 @@ canvas {
   font-family: var(--font-body);
   font-size: 12px;
   font-weight: 700;
+  line-height: 1;
   text-decoration: none;
+  box-sizing: border-box;
   transition:
     border-color var(--dur-state) var(--ease-state),
     color var(--dur-state) var(--ease-state);
@@ -2732,6 +2749,18 @@ canvas {
   .btn-pill-ghost {
     padding: 5px 10px;
     font-size: 11px;
+  }
+
+  .utility-controls .btn-pill-ghost,
+  .utility-controls .kofi-link-btn {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 11px;
+  }
+
+  .utility-controls .btn-icon-circle {
+    width: 30px;
+    height: 30px;
   }
 
   .btn-arcade {
