@@ -18,6 +18,8 @@ import {
   PlayerInfo,
   ReliableMsg,
   RoadSegmentPayload,
+  SharedHoldRibbonExtend,
+  SharedHoldRibbonSpawn,
   SharedOrbSpawn,
   SignalingClientMsg,
   SignalingErrorCode,
@@ -54,6 +56,8 @@ export interface RtcGuestCallbacks {
   onAudioMeter?: (meter: AudioMeterPacket) => void;
   onOrbSpawnBatch?: (orbs: SharedOrbSpawn[]) => void;
   onOrbCollected?: (orbId: number, collectorId: string) => void;
+  onHoldRibbonSpawn?: (ribbon: SharedHoldRibbonSpawn) => void;
+  onHoldRibbonExtend?: (update: SharedHoldRibbonExtend) => void;
   onRemoteAudioStream?: (stream: MediaStream) => void;
   onAutoplayBlocked?: (blocked: boolean) => void;
   onRoomClosed?: (reason: 'host-disconnected' | 'expired') => void;
@@ -766,6 +770,16 @@ export class RtcGuest {
 
       case 'ORB_COLLECTED': {
         this.callbacks.onOrbCollected?.(msg.orbId, msg.collectorId);
+        break;
+      }
+
+      case 'HOLD_RIBBON_SPAWN': {
+        this.callbacks.onHoldRibbonSpawn?.(msg.ribbon);
+        break;
+      }
+
+      case 'HOLD_RIBBON_EXTEND': {
+        this.callbacks.onHoldRibbonExtend?.(msg.update);
         break;
       }
 

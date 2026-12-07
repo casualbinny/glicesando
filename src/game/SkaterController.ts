@@ -29,6 +29,15 @@ export interface MultiplayerPhysicsContext {
   colliders?: readonly RemoteCollider[];
 }
 
+export interface RibbonBoostContext {
+  /** True while the skater is holding an active ignited hold ribbon. */
+  active: boolean;
+  /** Band index (0..6) of the active ribbon, or -1 if none. */
+  bandIndex: number;
+  /** Normalized ribbon boost strength [0..1]. */
+  strength: number;
+}
+
 export const SKATER_COLLISION_LAT_DIST = 1.2;
 export const SKATER_COLLISION_LONG_DIST = 1.35;
 export const SKATER_PUSH_CONTACT_SLOP = 0.22;
@@ -170,6 +179,9 @@ export interface SkaterState {
   // Multiplayer slipstream / pack catch-up state
   isDrafting: boolean;
   catchUpActive: boolean;
+  // Active hold ribbon speed-boost rail state
+  onActiveRibbon: boolean;
+  activeRibbonBand: number;
   // Single-frame event flags
   didCarveBite: boolean;
   didOrbCollect: boolean;
@@ -280,6 +292,8 @@ export class SkaterController {
     boostIsUltimate: false,
     isDrafting: false,
     catchUpActive: false,
+    onActiveRibbon: false,
+    activeRibbonBand: -1,
     didCarveBite: false,
     didOrbCollect: false,
     didTriggerTrick: false,
@@ -336,6 +350,8 @@ export class SkaterController {
     this.state.boostIsUltimate = false;
     this.state.isDrafting = false;
     this.state.catchUpActive = false;
+    this.state.onActiveRibbon = false;
+    this.state.activeRibbonBand = -1;
     this.state.didCarveBite = false;
     this.state.didOrbCollect = false;
     this.state.didTriggerTrick = false;
@@ -531,7 +547,8 @@ export class SkaterController {
     curvature: number,
     riverHalfWidth: number,
     collectedBandIndices: number[] = [],
-    multiplayer?: MultiplayerPhysicsContext
+    multiplayer?: MultiplayerPhysicsContext,
+    ribbonBoost?: RibbonBoostContext
   ): SkaterState {
     const safeDt = Math.max(0.0001, Math.min(0.05, dt));
     this.elapsedTime += safeDt;
@@ -652,6 +669,9 @@ export class SkaterController {
     const catchUpAccel = Math.max(0, multiplayer?.catchUpAccel ?? 0);
     const catchUpTargetSpeed = Math.max(0, multiplayer?.catchUpTargetSpeed ?? 0);
     st.catchUpActive = catchUpAccel > 0 || catchUpTargetSpeed > 0;
+    const onRibbon = Boolean(ribbonBoost?.active);
+    st.onActiveRibbon = onRibbon;
+    st.activeRibbonBand = onRibbon ? ribbonBoost!.bandIndex : -1;
     if (st.isDrafting) {
       // Peloton wake drafting reduces aerodynamic drag by 45%
       kDrag *= 0.55;
@@ -686,6 +706,15 @@ export class SkaterController {
         V_COMBO_FLOOR - 2.0,
         V_BASE + st.orbHandPoints * ORB_HAND_SPEED_PER_POINT
       );
+    }
+
+    if (onRibbon) {
+      // Riding an ignited hold ribbon acts as a smooth speed-boost rail
+      const strength = Math.max(0.25, Math.min(1, ribbonBoost?.strength ?? 1));
+      kDrag *= 0.35;
+      boostAccel += 5.4 + strength * 2.4;
+      speedFloor = Math.max(speedFloor, V_BASE + 8.0);
+      currentMaxSpeed += 6.0;
     }
 
     if (catchUpTargetSpeed > 0) {

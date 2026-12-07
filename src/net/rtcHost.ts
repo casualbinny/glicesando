@@ -20,6 +20,8 @@ import {
   PlayerInfo,
   ReliableMsg,
   RoadSegmentPayload,
+  SharedHoldRibbonExtend,
+  SharedHoldRibbonSpawn,
   SharedOrbSpawn,
   SignalingClientMsg,
   SignalingErrorCode,
@@ -533,6 +535,14 @@ export class RtcHost {
 
   broadcastOrbCollected(orbId: number, collectorId = 'host'): void {
     this.broadcastReliable({ type: 'ORB_COLLECTED', orbId, collectorId });
+  }
+
+  broadcastHoldRibbonSpawn(ribbon: SharedHoldRibbonSpawn): void {
+    this.broadcastReliable({ type: 'HOLD_RIBBON_SPAWN', ribbon });
+  }
+
+  broadcastHoldRibbonExtend(update: SharedHoldRibbonExtend): void {
+    this.broadcastReliable({ type: 'HOLD_RIBBON_EXTEND', update });
   }
 
   /**

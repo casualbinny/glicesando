@@ -19,6 +19,10 @@ export interface AudioFeatures {
   bandFluxes: number[];
   /** Indices (0..6) of bands that peaked/triggered this frame, strongest first */
   triggeredBands: number[];
+  /** Ordered 7-band sustained hold flags (true while a band holds steady energy without EMA suppression) */
+  bandSustained: boolean[];
+  /** Ordered 7-band smoothed sustained hold intensity [0..1] */
+  bandHoldStrength: number[];
   midRMS: number;
   sideRMS: number;
   currentRMS: number;
@@ -46,14 +50,16 @@ export const BAND_RANGES: Array<{
   maxHz: number;
   fluxGain: number;
   minLevel: number;
+  sustainOn: number;
+  sustainOff: number;
 }> = [
-  { key: 'subBass', minHz: 20, maxHz: 60, fluxGain: 4.2, minLevel: 0.08 },
-  { key: 'midBass', minHz: 60, maxHz: 250, fluxGain: 4.5, minLevel: 0.08 },
-  { key: 'lowMids', minHz: 250, maxHz: 500, fluxGain: 5.0, minLevel: 0.075 },
-  { key: 'centerMids', minHz: 500, maxHz: 2000, fluxGain: 5.2, minLevel: 0.07 },
-  { key: 'upperMids', minHz: 2000, maxHz: 4000, fluxGain: 5.6, minLevel: 0.065 },
-  { key: 'presence', minHz: 4000, maxHz: 7000, fluxGain: 6.0, minLevel: 0.055 },
-  { key: 'brilliance', minHz: 7000, maxHz: 16000, fluxGain: 6.5, minLevel: 0.05 },
+  { key: 'subBass', minHz: 20, maxHz: 60, fluxGain: 4.2, minLevel: 0.08, sustainOn: 0.34, sustainOff: 0.24 },
+  { key: 'midBass', minHz: 60, maxHz: 250, fluxGain: 4.5, minLevel: 0.08, sustainOn: 0.32, sustainOff: 0.22 },
+  { key: 'lowMids', minHz: 250, maxHz: 500, fluxGain: 5.0, minLevel: 0.075, sustainOn: 0.28, sustainOff: 0.19 },
+  { key: 'centerMids', minHz: 500, maxHz: 2000, fluxGain: 5.2, minLevel: 0.07, sustainOn: 0.24, sustainOff: 0.16 },
+  { key: 'upperMids', minHz: 2000, maxHz: 4000, fluxGain: 5.6, minLevel: 0.065, sustainOn: 0.2, sustainOff: 0.13 },
+  { key: 'presence', minHz: 4000, maxHz: 7000, fluxGain: 6.0, minLevel: 0.055, sustainOn: 0.16, sustainOff: 0.1 },
+  { key: 'brilliance', minHz: 7000, maxHz: 16000, fluxGain: 6.5, minLevel: 0.05, sustainOn: 0.13, sustainOff: 0.08 },
 ];
 
 const FFT_SIZE = 2048;
@@ -62,6 +68,8 @@ const NOISE_FLOOR_RMS = 0.008;
 const BASS_COOLDOWN_SEC = 0.32;
 const TREBLE_COOLDOWN_SEC = 0.18;
 const PER_BAND_COOLDOWN_SEC = 0.28;
+const SUSTAIN_HOLD_ON_SEC = 0.18;
+const SUSTAIN_HOLD_OFF_SEC = 0.1;
 const CHORUS_MIN_HOLD_SEC = 4.0;
 const CHORUS_REARM_SEC = 2.5;
 
@@ -90,6 +98,11 @@ export class AudioAnalyzer {
   private readonly rollingBandFlux = new Float32Array(7).fill(0.02);
   private readonly rollingBandLevel = new Float32Array(7).fill(0.05);
   private readonly bandCooldowns = new Float32Array(7);
+  private rollingPeakBand = 0.35;
+  private readonly bandSustainOnTimer = new Float32Array(7);
+  private readonly bandSustainOffTimer = new Float32Array(7);
+  private readonly bandSustainedState = new Uint8Array(7);
+  private readonly bandHoldStrengthSmoothed = new Float32Array(7);
 
   private leadSustainSmoothed = 0;
   private pitchContourSmoothed = 0;
@@ -149,6 +162,11 @@ export class AudioAnalyzer {
     this.rollingBandFlux.fill(0.02);
     this.rollingBandLevel.fill(0.05);
     this.bandCooldowns.fill(0);
+    this.rollingPeakBand = 0.35;
+    this.bandSustainOnTimer.fill(0);
+    this.bandSustainOffTimer.fill(0);
+    this.bandSustainedState.fill(0);
+    this.bandHoldStrengthSmoothed.fill(0);
     this.leadSustainSmoothed = 0;
     this.pitchContourSmoothed = 0;
     this.leadActiveState = false;
@@ -388,6 +406,61 @@ export class AudioAnalyzer {
     triggeredCandidates.sort((a, b) => b.score - a.score);
     const triggeredBands = triggeredCandidates.map((c) => c.index);
 
+    // 5b. Per-band sustained hold detection (immune to 6 s per-band EMA suppression so
+    // constant loud bass/pads/drones stay represented as hold ribbons on the field)
+    const peakDecay = Math.exp(-safeDt / 4.0);
+    this.rollingPeakBand = Math.max(0.25, maxBandLevel, this.rollingPeakBand * peakDecay);
+    const quietTrackScale = Math.min(1.0, Math.max(0.55, this.rollingPeakBand / 0.55));
+    const holdAlpha = 1 - Math.exp(-safeDt / 0.1);
+    const bandSustained: boolean[] = new Array(7).fill(false);
+    const bandHoldStrength: number[] = new Array(7).fill(0);
+
+    for (let i = 0; i < 7; i++) {
+      const level = bandLevels[i];
+      const cfg = BAND_RANGES[i];
+      const onThresh = (cfg.sustainOn * quietTrackScale) / sens;
+      const offThresh = (cfg.sustainOff * quietTrackScale) / sens;
+
+      if (!hasSignal) {
+        this.bandSustainedState[i] = 0;
+        this.bandSustainOnTimer[i] = 0;
+        this.bandSustainOffTimer[i] = 0;
+      } else if (this.bandSustainedState[i] === 0) {
+        if (level >= onThresh) {
+          this.bandSustainOnTimer[i] += safeDt;
+          if (this.bandSustainOnTimer[i] >= SUSTAIN_HOLD_ON_SEC) {
+            this.bandSustainedState[i] = 1;
+            this.bandSustainOffTimer[i] = 0;
+          }
+        } else {
+          this.bandSustainOnTimer[i] = Math.max(
+            0,
+            this.bandSustainOnTimer[i] - safeDt * 1.5
+          );
+        }
+      } else {
+        if (level < offThresh) {
+          this.bandSustainOffTimer[i] += safeDt;
+          if (this.bandSustainOffTimer[i] >= SUSTAIN_HOLD_OFF_SEC) {
+            this.bandSustainedState[i] = 0;
+            this.bandSustainOnTimer[i] = 0;
+            this.bandSustainOffTimer[i] = 0;
+          }
+        } else {
+          this.bandSustainOffTimer[i] = 0;
+        }
+      }
+
+      const isSustained = this.bandSustainedState[i] === 1;
+      bandSustained[i] = isSustained;
+      const targetHold = isSustained
+        ? clamp01((level - offThresh) / Math.max(0.15, 0.85 - offThresh))
+        : 0;
+      this.bandHoldStrengthSmoothed[i] +=
+        (targetHold - this.bandHoldStrengthSmoothed[i]) * holdAlpha;
+      bandHoldStrength[i] = this.bandHoldStrengthSmoothed[i];
+    }
+
     // 6. Legacy broad onset triggers (kept for bass tree shake & chorus)
     this.bassCooldownTimer = Math.max(0, this.bassCooldownTimer - safeDt);
     this.trebleCooldownTimer = Math.max(0, this.trebleCooldownTimer - safeDt);
@@ -456,6 +529,8 @@ export class AudioAnalyzer {
       bandPansArray,
       bandFluxes,
       triggeredBands,
+      bandSustained,
+      bandHoldStrength,
       midRMS,
       sideRMS,
       currentRMS,

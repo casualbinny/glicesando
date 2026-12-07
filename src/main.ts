@@ -34,6 +34,7 @@ import {
   PlayerInfo,
   PlayerLobbyInfo,
   ROOM_ID_LENGTH,
+  SharedHoldRibbonSpawn,
   SharedOrbSpawn,
   normalizeRoomId,
 } from './net/protocol';
@@ -258,6 +259,7 @@ function bootstrap(): void {
   let countdownStartHostMs = 0;
   let skateBannerTimer = 0;
   let pendingNetworkOrbs: SharedOrbSpawn[] = [];
+  let pendingNetworkRibbons: SharedHoldRibbonSpawn[] = [];
   let localScore = 0;
   let autoCatchUpActive = false;
   const slotToPeerId = new Map<number, string>();
@@ -385,6 +387,7 @@ function bootstrap(): void {
     mpRoomView = null;
     mpSettingsOpen = false;
     pendingNetworkOrbs = [];
+    pendingNetworkRibbons = [];
     slotToPeerId.clear();
     roadBuffer.clear();
     skaterInterpolator.clear();
@@ -458,6 +461,12 @@ function bootstrap(): void {
       );
       pendingNetworkOrbs = [];
     }
+    if (isInMultiplayer() && pendingNetworkRibbons.length > 0) {
+      for (const ribbon of pendingNetworkRibbons) {
+        iceGen.spawnNetworkRibbon(ribbon, spawnS);
+      }
+      pendingNetworkRibbons = [];
+    }
     avatar.cancelShowcaseTwizzle();
     wakeMesh.reset(spawnS, startD);
 
@@ -493,6 +502,7 @@ function bootstrap(): void {
     roadBuffer.clear();
     skaterInterpolator.clear();
     pendingNetworkOrbs = [];
+    pendingNetworkRibbons = [];
     localScore = 0;
     autoCatchUpActive = false;
     mpSettingsOpen = false;
@@ -639,6 +649,27 @@ function bootstrap(): void {
       iceGen.removeOrbById(orbId, true);
       if (pendingNetworkOrbs.length > 0) {
         pendingNetworkOrbs = pendingNetworkOrbs.filter((o) => o.id !== orbId);
+      }
+    },
+    onHoldRibbonSpawn: (ribbon) => {
+      if (mode === 'playing') {
+        iceGen.spawnNetworkRibbon(ribbon, skater.state.s);
+      } else {
+        pendingNetworkRibbons.push(ribbon);
+        if (pendingNetworkRibbons.length > 32) {
+          pendingNetworkRibbons = pendingNetworkRibbons.slice(-32);
+        }
+      }
+    },
+    onHoldRibbonExtend: (update) => {
+      if (mode === 'playing') {
+        iceGen.extendNetworkRibbon(update);
+      } else {
+        const queued = pendingNetworkRibbons.find((r) => r.id === update.id);
+        if (queued) {
+          queued.points.push(...update.points);
+          if (update.sealed) queued.sealed = true;
+        }
       }
     },
     onRoomClosed: (reason) => {
@@ -1698,6 +1729,14 @@ function bootstrap(): void {
           mpRole === 'host'
             ? (batch) => rtcHost.broadcastOrbSpawnBatch(batch)
             : undefined,
+        onSpawnRibbon:
+          mpRole === 'host'
+            ? (ribbon) => rtcHost.broadcastHoldRibbonSpawn(ribbon)
+            : undefined,
+        onExtendRibbon:
+          mpRole === 'host'
+            ? (update) => rtcHost.broadcastHoldRibbonExtend(update)
+            : undefined,
       }
     );
 
@@ -1730,6 +1769,8 @@ function bootstrap(): void {
       autoCatchUpActive = false;
     }
 
+    const activeRibbonRide = iceGen.getActiveRibbonRideState();
+
     const skaterState = skater.update(
       dt,
       {
@@ -1748,9 +1789,21 @@ function bootstrap(): void {
             selfId: mpRoomView?.selfPeerId,
             colliders: remoteSkaters.getColliders(),
           }
-        : undefined
+        : undefined,
+      activeRibbonRide
     );
     stridePushQueued = false;
+
+    // Evaluate strict-hold tracking on active hold ribbon before orb collection
+    const updatedRibbonRide = iceGen.updateRibbonRide(
+      dt,
+      skaterState.s,
+      skaterState.d,
+      skaterState.bladeHalfSpan,
+      chorusFactor
+    );
+    skaterState.onActiveRibbon = updatedRibbonRide.active;
+    skaterState.activeRibbonBand = updatedRibbonRide.bandIndex;
 
     // Build compact binary StateFlags and publish 20 Hz P2P kinematics over `"state"` DataChannel
     if (isInMultiplayer()) {
@@ -1759,7 +1812,11 @@ function bootstrap(): void {
           ? skaterState.collectedOrbs[skaterState.comboProgressIndex] ?? -1
           : -1;
       let flags = encodeComboFlags(skaterState.activeCombo, liveSafeBandIndex);
-      if (skaterState.activeCombo !== 'none' || autoCatchUpActive) {
+      if (
+        skaterState.activeCombo !== 'none' ||
+        skaterState.onActiveRibbon ||
+        autoCatchUpActive
+      ) {
         flags |= StateFlags.ON_BOOST;
       }
       if (steer < -0.15) flags |= StateFlags.CARVING_LEFT;
@@ -1799,6 +1856,10 @@ function bootstrap(): void {
     for (const c of collected) {
       skater.collectOrb(c.bandIndex);
       localScore += 100;
+      if (c.activatedRibbonId !== undefined) {
+        skaterState.onActiveRibbon = true;
+        skaterState.activeRibbonBand = c.bandIndex;
+      }
       if (mpRole === 'host') {
         rtcHost.broadcastOrbCollected(c.id, 'host');
       } else if (mpRole === 'guest') {
@@ -1873,6 +1934,13 @@ function bootstrap(): void {
         colorHex: hex,
         stackIntensity,
       };
+    } else if (skaterState.onActiveRibbon && skaterState.activeRibbonBand >= 0) {
+      const hex = RAINBOW_BANDS[skaterState.activeRibbonBand]?.hex ?? 0x18a8ff;
+      trailBoost = {
+        mode: 'single',
+        colorHex: hex,
+        stackIntensity: Math.max(stackIntensity, 0.72),
+      };
     }
 
     const updatedSample = spline.sample(skaterState.s, chorusFactor);
@@ -1899,7 +1967,7 @@ function bootstrap(): void {
 
     foleySynth.update({
       speed: skaterState.speed,
-      isBoosted: skaterState.activeCombo !== 'none',
+      isBoosted: skaterState.activeCombo !== 'none' || skaterState.onActiveRibbon,
       inSnowBank: skaterState.inSnowBank,
       carveIntensity: skaterState.carveIntensity,
       didCarveBite: skaterState.didCarveBite,
@@ -1909,7 +1977,13 @@ function bootstrap(): void {
       paused: false,
     });
 
-    hud.update(skaterState, displayBandLevels, features.triggeredBands);
+    hud.update(
+      skaterState,
+      displayBandLevels,
+      features.triggeredBands,
+      features.bandSustained,
+      dt
+    );
     const leaderboard = mpRoomView
       ? computeLeaderboardRankings(
           mpRoomView.players.map((p) => ({

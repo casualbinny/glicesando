@@ -5,20 +5,28 @@ import {
   SKATER_BANK_MARGIN,
   TUCK_TRAIL_HALF_WIDTH,
 } from '../../game/SkaterController';
-import { SharedOrbSpawn } from '../../net/protocol';
+import {
+  SharedHoldRibbonExtend,
+  SharedHoldRibbonSpawn,
+  SharedOrbSpawn,
+} from '../../net/protocol';
 import {
   IceGenerator,
   MAX_ACTIVE_ORBS,
   MIN_ORB_LATERAL_GAP,
   ORB_HITBOX_RADIUS,
   ORB_WALL_MARGIN,
+  RIBBON_STRICT_HOLD_GRACE_SEC,
   doesTrailBandHitOrb,
   spreadConcurrentLanes,
 } from '../IceGenerator';
 import { ProceduralTextureSet } from '../ProceduralTextures';
 import { RiverSpline } from '../RiverSpline';
 
-function makeBeatFeatures(triggeredBands: number[]): AudioFeatures {
+function makeBeatFeatures(
+  triggeredBands: number[],
+  bandSustained: boolean[] = [false, false, false, false, false, false, false]
+): AudioFeatures {
   const zeroBands = {
     subBass: 0,
     midBass: 0,
@@ -35,6 +43,8 @@ function makeBeatFeatures(triggeredBands: number[]): AudioFeatures {
     bandPansArray: [0, 0, 0, 0, 0, 0, 0],
     bandFluxes: [0, 0, 0, 0, 0, 0, 0],
     triggeredBands,
+    bandSustained,
+    bandHoldStrength: bandSustained.map((s) => (s ? 0.8 : 0)),
     midRMS: 0.4,
     sideRMS: 0.1,
     currentRMS: 0.4,
@@ -451,5 +461,181 @@ describe('Multiplayer combo disruption (especially front runner)', () => {
       pruneBeforeS: 600,
     });
     expect(iceGen.getActiveOrbCount()).toBe(2);
+  });
+});
+
+describe('Sustained hold ribbons, strict hold, and stream protection', () => {
+  it('spawns head orbs and extends hold ribbons for constant sustained bands even with zero transient triggers', () => {
+    const iceGen = createTestIceGenerator();
+    const spawnedOrbs: SharedOrbSpawn[] = [];
+    const spawnedRibbons: SharedHoldRibbonSpawn[] = [];
+    const ribbonUpdates: SharedHoldRibbonExtend[] = [];
+
+    const constantRedOrange = makeBeatFeatures(
+      [],
+      [true, true, false, false, false, false, false]
+    );
+
+    let skaterS = 20;
+    for (let step = 0; step < 15; step++) {
+      skaterS += 3.0;
+      iceGen.update(0.15, skaterS, 20, constantRedOrange, 1.45, 0, undefined, undefined, {
+        generateOrbs: true,
+        onSpawnOrbs: (orbs) => spawnedOrbs.push(...orbs),
+        onSpawnRibbon: (r) => spawnedRibbons.push(r),
+        onExtendRibbon: (u) => ribbonUpdates.push(u),
+      });
+    }
+
+    // Both Red (0) and Orange (1) must spawn head orbs & growing ribbons
+    expect(spawnedRibbons.map((r) => r.bandIndex).sort()).toEqual([0, 1]);
+    expect(spawnedOrbs.some((o) => o.bandIndex === 0)).toBe(true);
+    expect(spawnedOrbs.some((o) => o.bandIndex === 1)).toBe(true);
+
+    const ribbons = iceGen.getHoldRibbonsInfo();
+    expect(ribbons).toHaveLength(2);
+    for (const r of ribbons) {
+      expect(r.state).toBe('inactive');
+      expect(r.endS - r.startS).toBeGreaterThan(20);
+    }
+    expect(ribbonUpdates.length).toBeGreaterThan(0);
+
+    // Release sustain -> ribbons seal cleanly AND lead directly into a same-color tail orb
+    const silence = makeBeatFeatures([], [false, false, false, false, false, false, false]);
+    const tailBatch: SharedOrbSpawn[] = [];
+    iceGen.update(0.1, skaterS + 2, 20, silence, 1.45, 0, undefined, undefined, {
+      generateOrbs: true,
+      onSpawnOrbs: (orbs) => tailBatch.push(...orbs),
+      onExtendRibbon: (u) => ribbonUpdates.push(u),
+    });
+    const sealedRibbons = iceGen.getHoldRibbonsInfo();
+    expect(sealedRibbons.every((r) => r.sealed)).toBe(true);
+    for (const r of sealedRibbons) {
+      expect(
+        tailBatch.some((o) => o.bandIndex === r.bandIndex && Math.abs(o.s - r.endS) < 0.5)
+      ).toBe(true);
+    }
+  });
+
+  it('activates on head orb, allows collecting same-color orbs on the trail, and blocks different-color orbs until exit', () => {
+    const iceGen = createTestIceGenerator();
+
+    // Head orb (#10, Red) at s=100, overlapping Green orb (#11) at s=108,
+    // mid-trail Red orb (#13) at s=112, and post-ribbon Blue orb (#12) at s=124
+    iceGen.spawnNetworkOrbs(
+      [
+        { id: 10, bandIndex: 0, s: 100, d: 0, chorusFactor: 0, treeSOffset: 0 },
+        { id: 11, bandIndex: 3, s: 108, d: 0, chorusFactor: 0, treeSOffset: 0 },
+        { id: 13, bandIndex: 0, s: 112, d: 0, chorusFactor: 0, treeSOffset: 0 },
+        { id: 12, bandIndex: 4, s: 124, d: 0, chorusFactor: 0, treeSOffset: 0 },
+      ],
+      95,
+      undefined,
+      50
+    );
+    iceGen.spawnNetworkRibbon(
+      {
+        id: 1,
+        headOrbId: 10,
+        bandIndex: 0,
+        chorusFactor: 0,
+        points: [
+          { s: 100, d: 0 },
+          { s: 110, d: 0 },
+          { s: 120, d: 0 },
+        ],
+        sealed: true,
+      },
+      95
+    );
+
+    // Before collecting head orb #10: head orb is a 3D star, regular orbs are not, and inactive trail is hidden
+    expect(iceGen.isOrbStar(10)).toBe(true);
+    expect(iceGen.isOrbStar(11)).toBe(false);
+    expect(iceGen.isOrbStar(13)).toBe(false);
+    expect(iceGen.getActiveRibbonRideState().active).toBe(false);
+    expect(iceGen.getHoldRibbonsInfo()[0].state).toBe('inactive');
+    expect(iceGen.getHoldRibbonsInfo()[0].visible).toBe(false);
+
+    // Collect star orb #10 -> ignites and reveals ribbon #1
+    const hitHead = iceGen.collectOrbsAt(100.5, 0, 99.5, 0);
+    expect(hitHead).toHaveLength(1);
+    expect(hitHead[0].id).toBe(10);
+    expect(hitHead[0].activatedRibbonId).toBe(1);
+    expect(iceGen.getActiveRibbonRideState().active).toBe(true);
+    expect(iceGen.getActiveRibbonRideState().bandIndex).toBe(0);
+    expect(iceGen.getHoldRibbonsInfo()[0].visible).toBe(true);
+
+    // Ride straight through overlapping Green orb #11 at s=108 -> PROTECTED (wrong color)!
+    expect(iceGen.updateRibbonRide(0.1, 108, 0).active).toBe(true);
+    expect(iceGen.collectOrbsAt(108.5, 0, 107.5, 0)).toHaveLength(0);
+
+    // Ride through same-color Red orb #13 at s=112 -> ALLOWED & stays active on the ribbon!
+    expect(iceGen.updateRibbonRide(0.1, 112, 0).active).toBe(true);
+    const hitSameColor = iceGen.collectOrbsAt(112.5, 0, 111.5, 0);
+    expect(hitSameColor).toHaveLength(1);
+    expect(hitSameColor[0].id).toBe(13);
+    expect(iceGen.getActiveRibbonRideState().active).toBe(true);
+
+    // Exit the ribbon cleanly past endS=120 -> protection lifts and Blue orb #12 at s=124 IS collected
+    expect(iceGen.updateRibbonRide(0.1, 121, 0).active).toBe(false);
+    const hitAfterStream = iceGen.collectOrbsAt(124.5, 0, 123.5, 0);
+    expect(hitAfterStream).toHaveLength(1);
+    expect(hitAfterStream[0].id).toBe(12);
+  });
+
+  it('makes the trail disappear cleanly when steering off beyond grace and resumes normal orb collection', () => {
+    const iceGen = createTestIceGenerator();
+    iceGen.spawnNetworkOrbs(
+      [
+        { id: 20, bandIndex: 1, s: 100, d: 0, chorusFactor: 0, treeSOffset: 0 },
+        { id: 21, bandIndex: 5, s: 114, d: 0, chorusFactor: 0, treeSOffset: 0 },
+      ],
+      95,
+      undefined,
+      50
+    );
+    iceGen.spawnNetworkRibbon(
+      {
+        id: 2,
+        headOrbId: 20,
+        bandIndex: 1,
+        chorusFactor: 0,
+        points: [
+          { s: 100, d: 0 },
+          { s: 110, d: 0 },
+          { s: 120, d: 0 },
+        ],
+        sealed: true,
+      },
+      95
+    );
+
+    // Ignite ribbon #2
+    const hit = iceGen.collectOrbsAt(100.5, 0, 99.5, 0);
+    expect(hit[0].activatedRibbonId).toBe(2);
+
+    // Brief wobble off-rail (less than grace) keeps it active
+    expect(iceGen.updateRibbonRide(0.05, 105, 4.0).active).toBe(true);
+
+    // Stay off-rail past RIBBON_STRICT_HOLD_GRACE_SEC -> extinguishes & begins vanishing
+    expect(
+      iceGen.updateRibbonRide(RIBBON_STRICT_HOLD_GRACE_SEC + 0.05, 108, 4.0).active
+    ).toBe(false);
+    expect(iceGen.getActiveRibbonRideState().active).toBe(false);
+
+    // Advance visuals ~0.3 s -> vanished trail is completely removed from the field
+    const emptyBeat = makeBeatFeatures([]);
+    for (let i = 0; i < 6; i++) {
+      iceGen.update(0.06, 109, 20, emptyBeat, 1.45, 0, undefined, undefined, {
+        generateOrbs: false,
+      });
+    }
+    expect(iceGen.getHoldRibbonsInfo()).toHaveLength(0);
+
+    // Since player exited the active stream, orb #21 at s=114 is collectible again
+    const hitAfterExit = iceGen.collectOrbsAt(114.5, 0, 113.5, 0);
+    expect(hitAfterExit).toHaveLength(1);
+    expect(hitAfterExit[0].id).toBe(21);
   });
 });

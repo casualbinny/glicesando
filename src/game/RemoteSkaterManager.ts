@@ -421,6 +421,8 @@ function createRemoteVisualState(): SkaterState {
     boostIsUltimate: false,
     isDrafting: false,
     catchUpActive: false,
+    onActiveRibbon: false,
+    activeRibbonBand: -1,
     didCarveBite: false,
     didOrbCollect: false,
     didTriggerTrick: false,

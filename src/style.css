@@ -2029,6 +2029,7 @@ canvas {
 }
 
 .spectrum-track {
+  position: relative;
   width: 11px;
   height: 48px;
   border-radius: var(--radius-full);
@@ -2037,6 +2038,19 @@ canvas {
   overflow: hidden;
   display: flex;
   align-items: flex-end;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.spectrum-col.sustained .spectrum-track {
+  border-color: var(--band-color, rgba(255, 255, 255, 0.45));
+  box-shadow: 0 0 8px -1px var(--band-glow, rgba(255, 255, 255, 0.4));
+}
+
+.spectrum-col.riding .spectrum-track {
+  border-color: #ffffff;
+  box-shadow:
+    0 0 12px var(--band-glow, rgba(255, 255, 255, 0.8)),
+    inset 0 0 6px var(--band-glow, rgba(255, 255, 255, 0.5));
 }
 
 .spectrum-fill {
@@ -2045,6 +2059,16 @@ canvas {
   border-radius: var(--radius-full);
   transform-origin: bottom center;
   will-change: transform;
+}
+
+.spectrum-peak {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  height: 2px;
+  border-radius: var(--radius-full);
+  pointer-events: none;
+  transition: opacity 90ms ease;
 }
 
 .spectrum-dot {

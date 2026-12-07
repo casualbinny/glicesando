@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { applySoftKneeHeadroom, SPECTRUM_SOFT_KNEE } from '../../ui/HudOverlay';
 import {
   ORB_HITBOX_RADIUS,
   doesTrailBandHitOrb,
@@ -402,5 +403,58 @@ describe('SkaterController', () => {
     expect(skater.state.orbHandPoints).toBeLessThan(8);
     advanceSeconds(skater, 4.0);
     expect(skater.state.speed).toBeLessThan(expectedEightPtBase - 1.0);
+  });
+
+  it('grants a smooth speed boost while riding an active hold ribbon and coasts back naturally on exit', () => {
+    const skater = new SkaterController();
+    const startSpeed = skater.state.speed;
+
+    // Ride an active hold ribbon for 2 seconds
+    for (let i = 0; i < 120; i++) {
+      skater.update(
+        1 / 60,
+        { steer: 0, tuck: false, stridePushPressed: false },
+        0,
+        0,
+        16,
+        [],
+        undefined,
+        { active: true, bandIndex: 1, strength: 0.9 }
+      );
+    }
+
+    expect(skater.state.onActiveRibbon).toBe(true);
+    expect(skater.state.activeRibbonBand).toBe(1);
+    const boostedSpeed = skater.state.speed;
+    expect(boostedSpeed).toBeGreaterThan(startSpeed + 8.0);
+
+    // Exit the ribbon -> speed eases down gradually via drag without snapping
+    skater.update(
+      1 / 60,
+      { steer: 0, tuck: false, stridePushPressed: false },
+      0,
+      0,
+      16,
+      [],
+      undefined,
+      { active: false, bandIndex: -1, strength: 0 }
+    );
+    expect(skater.state.onActiveRibbon).toBe(false);
+    expect(skater.state.speed).toBeGreaterThan(boostedSpeed - 0.5);
+  });
+
+  it('compresses spectrum indicator levels cleanly with soft-knee headroom above knee', () => {
+    // Linear below knee
+    expect(applySoftKneeHeadroom(0)).toBe(0);
+    expect(applySoftKneeHeadroom(0.4)).toBeCloseTo(0.4, 5);
+    expect(applySoftKneeHeadroom(SPECTRUM_SOFT_KNEE)).toBeCloseTo(SPECTRUM_SOFT_KNEE, 5);
+
+    // Smoothly compressed above knee with visible headroom at 1.0 and strictly < 1.0
+    const atSteadyMax = applySoftKneeHeadroom(1.0);
+    const atBeatPunch = applySoftKneeHeadroom(1.5);
+    expect(atSteadyMax).toBeGreaterThan(0.75);
+    expect(atSteadyMax).toBeLessThan(0.9);
+    expect(atBeatPunch).toBeGreaterThan(atSteadyMax);
+    expect(atBeatPunch).toBeLessThan(1.0);
   });
 });

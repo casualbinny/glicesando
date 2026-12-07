@@ -185,4 +185,54 @@ describe('AudioAnalyzer', () => {
     }
     expect(released).toBe(true);
   });
+
+  it('keeps per-band bandSustained active for constant low-end energy even past 10 seconds without EMA suppression', () => {
+    const analyzer = new AudioAnalyzer();
+    const { freqL, freqR, timeL, timeR } = makeBlankBuffers();
+
+    // Constant loud Red / Orange / Yellow (20 - 500 Hz)
+    fillSineTime(timeL, timeR, 0.35, 0.35);
+    setFreqRange(freqL, 25, 480, 175);
+    setFreqRange(freqR, 25, 480, 175);
+
+    // Single brief 16ms frame should NOT immediately trigger sustained hold
+    const transientFeat = analyzer.processBuffers(
+      freqL,
+      freqR,
+      timeL,
+      timeR,
+      SAMPLE_RATE,
+      0.016,
+      1.0
+    );
+    expect(transientFeat.bandSustained[0]).toBe(false);
+    expect(transientFeat.bandSustained[1]).toBe(false);
+    expect(transientFeat.bandSustained[2]).toBe(false);
+
+    // Hold constant for 10 seconds (200 * 0.05 s) — past the 6s rolling EMA window
+    let feat = transientFeat;
+    for (let i = 0; i < 200; i++) {
+      feat = analyzer.processBuffers(freqL, freqR, timeL, timeR, SAMPLE_RATE, 0.05, 1.0);
+    }
+
+    expect(feat.bandSustained[0]).toBe(true);
+    expect(feat.bandSustained[1]).toBe(true);
+    expect(feat.bandSustained[2]).toBe(true);
+    expect(feat.bandHoldStrength[0]).toBeGreaterThan(0.3);
+    // Silent upper bands remain false
+    expect(feat.bandSustained[5]).toBe(false);
+    expect(feat.bandSustained[6]).toBe(false);
+
+    // Drop signal cleanly -> sustained state releases after release debounce
+    freqL.fill(0);
+    freqR.fill(0);
+    timeL.fill(0);
+    timeR.fill(0);
+    for (let i = 0; i < 4; i++) {
+      feat = analyzer.processBuffers(freqL, freqR, timeL, timeR, SAMPLE_RATE, 0.05, 1.0);
+    }
+    expect(feat.bandSustained[0]).toBe(false);
+    expect(feat.bandSustained[1]).toBe(false);
+    expect(feat.bandSustained[2]).toBe(false);
+  });
 });

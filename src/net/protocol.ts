@@ -104,10 +104,12 @@ export type ReliableMsg =
   // Shared Procedural Track
   | { type: 'ROAD_SEGMENT'; segment: RoadSegmentPayload }
   | { type: 'ROAD_BACKFILL'; segments: RoadSegmentPayload[] } // Sent to late/reconnecting clients
-  // Shared Collectible Orbs (optional game extension over "reliable")
+  // Shared Collectible Orbs & Sustained Hold Ribbons (over "reliable")
   | { type: 'ORB_SPAWN_BATCH'; orbs: SharedOrbSpawn[] }
   | { type: 'ORB_COLLECT'; orbId: number }
-  | { type: 'ORB_COLLECTED'; orbId: number; collectorId: string };
+  | { type: 'ORB_COLLECTED'; orbId: number; collectorId: string }
+  | { type: 'HOLD_RIBBON_SPAWN'; ribbon: SharedHoldRibbonSpawn }
+  | { type: 'HOLD_RIBBON_EXTEND'; update: SharedHoldRibbonExtend };
 
 export const PLAYER_SLOT_COLORS: readonly string[] = [
   '#38bdf8', // slot 0: sky cyan (Host)
@@ -165,6 +167,26 @@ export interface SharedOrbSpawn {
   d: number;
   chorusFactor: number;
   treeSOffset: number;
+}
+
+export interface HoldRibbonPoint {
+  s: number;
+  d: number;
+}
+
+export interface SharedHoldRibbonSpawn {
+  id: number;
+  headOrbId: number;
+  bandIndex: number;   // 0..6
+  chorusFactor: number;
+  points: HoldRibbonPoint[];
+  sealed: boolean;
+}
+
+export interface SharedHoldRibbonExtend {
+  id: number;
+  points: HoldRibbonPoint[];
+  sealed: boolean;
 }
 
 // Client -> Server

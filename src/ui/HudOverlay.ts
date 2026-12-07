@@ -77,6 +77,34 @@ function createKeycapFooter(toggleable = false): HTMLElement {
   return footer;
 }
 
+export const SPECTRUM_TILT_WEIGHTS: readonly number[] = [
+  1.0,
+  1.08,
+  1.22,
+  1.42,
+  1.72,
+  2.1,
+  2.55,
+] as const;
+export const SPECTRUM_SOFT_KNEE = 0.62;
+export const SPECTRUM_PEAK_FLOOR = 0.42;
+
+/**
+ * Smooth soft-knee headroom compressor for the 7-band rainbow spectrum indicator.
+ * Linear up to `knee`, then smoothly compresses into the remaining headroom so steady
+ * loud bass sits naturally around ~75–85% instead of flatlining at 100%.
+ */
+export function applySoftKneeHeadroom(
+  normalized: number,
+  knee = SPECTRUM_SOFT_KNEE
+): number {
+  if (normalized <= 0) return 0;
+  if (normalized <= knee) return normalized;
+  const headroom = Math.max(0.05, 1 - knee);
+  const excess = normalized - knee;
+  return knee + headroom * Math.tanh(excess / (headroom * 1.45));
+}
+
 export type SelectedAudioChoice = 'none' | 'builtin' | 'live' | 'file';
 export type SpeedUnit = 'mph' | 'kmh';
 export type HudMode = 'home' | 'solo' | 'lobby' | 'countdown' | 'playing' | 'paused';
@@ -149,10 +177,15 @@ export class HudOverlay {
 
   // In-game HUD (top-right menu pill + bottom-left 7-band audio spectrum + bottom-center 7-orb dock + bottom-right speedometer plate)
   private readonly spectrumHud: HTMLDivElement;
+  private readonly spectrumCols: HTMLDivElement[] = [];
   private readonly spectrumFills: HTMLDivElement[] = [];
+  private readonly spectrumPeaks: HTMLDivElement[] = [];
   private readonly spectrumDots: HTMLSpanElement[] = [];
   private readonly spectrumSmoothed = new Float32Array(7);
   private readonly spectrumPulse = new Float32Array(7);
+  private readonly spectrumPeakLevels = new Float32Array(7);
+  private readonly spectrumPeakHoldTimers = new Float32Array(7);
+  private spectrumSharedPeak = SPECTRUM_PEAK_FLOOR;
 
   private readonly speedHud: HTMLDivElement;
   private readonly speedValueEl: HTMLSpanElement;
@@ -267,6 +300,8 @@ export class HudOverlay {
       const col = document.createElement('div');
       col.className = 'spectrum-col';
       col.title = `${band.colorName} (${band.label})`;
+      col.style.setProperty('--band-color', band.cssColor);
+      col.style.setProperty('--band-glow', band.glowCss);
 
       const track = document.createElement('div');
       track.className = 'spectrum-track';
@@ -277,6 +312,13 @@ export class HudOverlay {
       fill.style.transform = 'scaleY(0.08)';
       track.appendChild(fill);
 
+      const peak = document.createElement('div');
+      peak.className = 'spectrum-peak';
+      peak.style.backgroundColor = band.pastelCss;
+      peak.style.boxShadow = `0 0 6px ${band.glowCss}`;
+      peak.style.opacity = '0';
+      track.appendChild(peak);
+
       const dot = document.createElement('span');
       dot.className = 'spectrum-dot';
       dot.style.backgroundColor = band.cssColor;
@@ -284,7 +326,9 @@ export class HudOverlay {
 
       col.append(track, dot);
       spectrumBars.appendChild(col);
+      this.spectrumCols.push(col);
       this.spectrumFills.push(fill);
+      this.spectrumPeaks.push(peak);
       this.spectrumDots.push(dot);
     }
 
@@ -1532,6 +1576,15 @@ export class HudOverlay {
     if (!inGame) {
       this.spectrumSmoothed.fill(0);
       this.spectrumPulse.fill(0);
+      this.spectrumPeakLevels.fill(0);
+      this.spectrumPeakHoldTimers.fill(0);
+      this.spectrumSharedPeak = SPECTRUM_PEAK_FLOOR;
+      for (let i = 0; i < 7; i++) {
+        this.spectrumCols[i]?.classList.remove('sustained', 'riding');
+        if (this.spectrumPeaks[i]) {
+          this.spectrumPeaks[i].style.opacity = '0';
+        }
+      }
     }
   }
 
@@ -1592,16 +1645,38 @@ export class HudOverlay {
   update(
     skater: SkaterState,
     bandLevels?: readonly number[],
-    triggeredBands?: readonly number[]
+    triggeredBands?: readonly number[],
+    bandSustained?: readonly boolean[],
+    dt = 1 / 60
   ): void {
-    // Update bottom-left 7-color audio spectrum bar
+    // Update bottom-left 7-color audio spectrum bar with adaptive soft-knee headroom
     if (bandLevels) {
-      const gains = [1.85, 2.0, 2.35, 2.6, 2.95, 3.35, 3.8];
+      const safeDt = Math.max(0.001, Math.min(0.1, dt));
+      const weighted = new Float32Array(7);
+      let maxWeighted = 0;
       for (let i = 0; i < 7; i++) {
-        const raw = Math.max(0, (bandLevels[i] ?? 0) - 0.02) * gains[i];
-        const target = Math.min(1, raw);
+        const w = Math.max(0, (bandLevels[i] ?? 0) - 0.02) * SPECTRUM_TILT_WEIGHTS[i];
+        weighted[i] = w;
+        if (w > maxWeighted) maxWeighted = w;
+      }
+
+      // Shared slow-decaying song peak preserves bass-to-treble tonal balance while lifting quiet tracks
+      const peakDecay = Math.exp(-safeDt / 3.5);
+      this.spectrumSharedPeak = Math.max(
+        SPECTRUM_PEAK_FLOOR,
+        maxWeighted,
+        this.spectrumSharedPeak * peakDecay
+      );
+
+      const attackAlpha = 1 - Math.exp(-safeDt * 42);
+      const releaseAlpha = 1 - Math.exp(-safeDt * 7.5);
+      const pulseDecay = 4.6 * safeDt;
+
+      for (let i = 0; i < 7; i++) {
+        const normalized = weighted[i] / this.spectrumSharedPeak;
+        const target = applySoftKneeHeadroom(normalized);
         const cur = this.spectrumSmoothed[i];
-        const alpha = target > cur ? 0.52 : 0.16;
+        const alpha = target > cur ? attackAlpha : releaseAlpha;
         const next = cur + (target - cur) * alpha;
         this.spectrumSmoothed[i] = next;
 
@@ -1610,12 +1685,48 @@ export class HudOverlay {
         if (isTriggered) {
           this.spectrumPulse[i] = 1;
         } else {
-          this.spectrumPulse[i] = Math.max(0, this.spectrumPulse[i] - 0.08);
+          this.spectrumPulse[i] = Math.max(0, this.spectrumPulse[i] - pulseDecay);
         }
 
-        const level = Math.max(0.08, Math.min(1, next + this.spectrumPulse[i] * 0.22));
-        this.spectrumFills[i].style.transform = `scaleY(${level.toFixed(3)})`;
-        this.spectrumDots[i].classList.toggle('hot', this.spectrumPulse[i] > 0.25 || next > 0.55);
+        const level = Math.max(
+          0.08,
+          Math.min(1, applySoftKneeHeadroom(normalized + this.spectrumPulse[i] * 0.24))
+        );
+        const displayLevel = Math.max(0.08, Math.min(1, next + this.spectrumPulse[i] * 0.14));
+        this.spectrumFills[i].style.transform = `scaleY(${displayLevel.toFixed(3)})`;
+
+        // Floating peak-hold cap snaps up on beats/peaks, holds briefly, then glides down
+        const peakCandidate = isTriggered ? Math.max(level, displayLevel + 0.08) : displayLevel;
+        if (peakCandidate >= this.spectrumPeakLevels[i]) {
+          this.spectrumPeakLevels[i] = Math.min(1, peakCandidate);
+          this.spectrumPeakHoldTimers[i] = 0.18;
+        } else if (this.spectrumPeakHoldTimers[i] > 0) {
+          this.spectrumPeakHoldTimers[i] = Math.max(0, this.spectrumPeakHoldTimers[i] - safeDt);
+        } else {
+          this.spectrumPeakLevels[i] = Math.max(
+            displayLevel,
+            this.spectrumPeakLevels[i] - 0.58 * safeDt
+          );
+        }
+
+        const peakEl = this.spectrumPeaks[i];
+        const peakVal = this.spectrumPeakLevels[i];
+        if (peakVal > 0.14) {
+          const pct = Math.min(96, Math.max(6, peakVal * 100 - 3));
+          peakEl.style.bottom = `${pct.toFixed(1)}%`;
+          peakEl.style.opacity = isTriggered || this.spectrumPulse[i] > 0.2 ? '1' : '0.78';
+        } else {
+          peakEl.style.opacity = '0';
+        }
+
+        const isSustained = Boolean(bandSustained?.[i]);
+        const isRidingBand = skater.onActiveRibbon && skater.activeRibbonBand === i;
+        this.spectrumCols[i].classList.toggle('sustained', isSustained);
+        this.spectrumCols[i].classList.toggle('riding', isRidingBand);
+        this.spectrumDots[i].classList.toggle(
+          'hot',
+          isSustained || isRidingBand || this.spectrumPulse[i] > 0.25 || next > 0.58
+        );
       }
     }
 

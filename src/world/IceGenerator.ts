@@ -13,17 +13,43 @@ import {
   TUCK_TRAIL_HALF_WIDTH,
 } from '../game/SkaterController';
 import { updateSquirrelThrowPose } from '../game/SquirrelAnimator';
-import { SharedOrbSpawn } from '../net/protocol';
+import {
+  HoldRibbonPoint,
+  SharedHoldRibbonExtend,
+  SharedHoldRibbonSpawn,
+  SharedOrbSpawn,
+} from '../net/protocol';
 import { preloadRiggedAnimalTemplate } from './ModelLibrary';
 import { ProceduralTextureSet } from './ProceduralTextures';
 import { RiverSpline, SplineSample } from './RiverSpline';
-import { FrontTreeAnchor } from './RiverTrack';
+import { FrontTreeAnchor, createChristmasTreeStarGeometry } from './RiverTrack';
 
 export interface OrbCollectionEvent {
   id: number;
   bandIndex: number;
   s: number;
   d: number;
+  /** Non-negative ribbon ID if collecting this orb ignited a sustained hold ribbon */
+  activatedRibbonId?: number;
+}
+
+export interface ActiveRibbonRideState {
+  active: boolean;
+  bandIndex: number;
+  ribbonId: number;
+  strength: number;
+}
+
+export interface HoldRibbonInfo {
+  id: number;
+  headOrbId: number;
+  bandIndex: number;
+  state: 'inactive' | 'active' | 'extinguished';
+  visible: boolean;
+  startS: number;
+  endS: number;
+  sealed: boolean;
+  pointCount: number;
 }
 
 export interface MultiplayerComboTarget {
@@ -54,6 +80,10 @@ export interface IceUpdateOptions {
   pruneBeforeS?: number;
   /** Invoked on host whenever a new wave of orbs is generated so it can broadcast to guests. */
   onSpawnOrbs?: (orbs: SharedOrbSpawn[]) => void;
+  /** Invoked on host whenever a new sustained hold ribbon starts. */
+  onSpawnRibbon?: (ribbon: SharedHoldRibbonSpawn) => void;
+  /** Invoked on host when an existing hold ribbon extends or seals. */
+  onExtendRibbon?: (update: SharedHoldRibbonExtend) => void;
 }
 
 export interface ComboTargetingContext {
@@ -116,10 +146,36 @@ interface RiverOrb {
   d: number;
   age: number;
   collected: boolean;
+  isStar: boolean;
   flameAccum: number;
   group: THREE.Group;
   orbMesh: THREE.Mesh;
   haloMesh: THREE.Mesh;
+}
+
+interface HoldRibbon {
+  id: number;
+  headOrbId: number;
+  bandIndex: number;
+  chorusFactor: number;
+  points: HoldRibbonPoint[];
+  sealed: boolean;
+  state: 'inactive' | 'active' | 'extinguished';
+  activeBlend: number;
+  activationFlash: number;
+  revealDist: number;
+  vanishing: boolean;
+  vanishBlend: number;
+  offRailTimer: number;
+  age: number;
+  lastBroadcastPointCount: number;
+  geometry: THREE.BufferGeometry;
+  positions: Float32Array;
+  uvs: Float32Array;
+  indices: Uint16Array;
+  material: THREE.ShaderMaterial;
+  mesh: THREE.Mesh;
+  dirty: boolean;
 }
 
 interface FlameParticle {
@@ -154,6 +210,51 @@ export const ORB_PICKUP_RADIUS = ORB_HITBOX_RADIUS;
 /** Lateral inset from `riverHalfWidth` for orb spawns — matches skater's wall-riding limit so wall-hugging cannot dodge orbs. */
 export const ORB_WALL_MARGIN = SKATER_BANK_MARGIN;
 const MAX_FLAME_PARTICLES = 760;
+
+export const MAX_HOLD_RIBBONS = 28;
+export const MAX_RIBBON_POINTS = 56;
+const RIBBON_SUBDIV = 3;
+const MAX_RIBBON_RENDER_SAMPLES = 1 + (MAX_RIBBON_POINTS - 1) * RIBBON_SUBDIV;
+export const RIBBON_STEP_S = 2.0;
+export const MAX_RIBBON_LENGTH_M = 90.0;
+export const RIBBON_RESEED_COOLDOWN_SEC = 0.35;
+export const RIBBON_MAX_HALF_WIDTH = 1.28;
+export const RIBBON_RIDE_HALF_WIDTH = 1.1;
+export const RIBBON_STRICT_HOLD_GRACE_SEC = 0.16;
+const RIBBON_REVEAL_SPEED = 145.0;
+const RIBBON_Y_ACTIVE = 0.055;
+
+function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (
+    0.5 *
+    (2 * p1 +
+      (-p0 + p2) * t +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
+  );
+}
+
+export function sampleRibbonDAtS(
+  points: readonly HoldRibbonPoint[],
+  s: number
+): number | null {
+  const n = points.length;
+  if (n === 0) return null;
+  if (n === 1 || s <= points[0].s) return points[0].d;
+  if (s >= points[n - 1].s) return points[n - 1].d;
+  for (let i = 1; i < n; i++) {
+    const p1 = points[i];
+    if (s <= p1.s) {
+      const p0 = points[i - 1];
+      const span = p1.s - p0.s;
+      const t = span > 1e-5 ? (s - p0.s) / span : 0;
+      return p0.d + (p1.d - p0.d) * t;
+    }
+  }
+  return points[n - 1].d;
+}
 
 /**
  * Computes squared distance from point (px, pz) to segment (ax, az)-(bx, bz).
@@ -326,9 +427,18 @@ export class IceGenerator {
   private readonly critters: TreeCritter[] = [];
   private readonly snowballs: SnowballProjectile[] = [];
   private readonly orbs: RiverOrb[] = [];
+  private readonly holdRibbons: HoldRibbon[] = [];
+  private readonly growingRibbonByBand: Array<HoldRibbon | null> = new Array(7).fill(null);
+  private readonly bandRibbonCooldown = new Float32Array(7);
   private readonly removedOrbIds = new Set<number>();
+  private readonly trailHeadOrbIds = new Set<number>();
 
   private nextId = 1;
+  private nextRibbonId = 1;
+  private activeRibbonId = -1;
+  private recentlyExitedRibbonEndS = Number.NEGATIVE_INFINITY;
+  private recentlyExitedRibbonBand = -1;
+  private ribbonSparkAccum = 0;
   private spawnCooldown = 0;
   private lastSpawnS = 0;
   private waveCounter = 0;
@@ -337,6 +447,7 @@ export class IceGenerator {
   private readonly snowballGeo = new THREE.IcosahedronGeometry(0.26, 1);
   private readonly orbOuterGeo = new THREE.SphereGeometry(0.61, 22, 16);
   private readonly orbCoreGeo = new THREE.OctahedronGeometry(0.29, 0);
+  private readonly orbStarGeo = createChristmasTreeStarGeometry();
   private readonly ornamentHangerGeo = createOrnamentHangerGeometry();
   private readonly ornamentHangerMat = new THREE.MeshStandardMaterial({
     color: 0xf6cf65,
@@ -391,6 +502,7 @@ export class IceGenerator {
   });
 
   private readonly orbOuterMats: THREE.ShaderMaterial[] = [];
+  private readonly orbStarMats: THREE.ShaderMaterial[] = [];
   private readonly orbCoreMats: THREE.MeshBasicMaterial[] = [];
   private readonly haloMats: THREE.MeshBasicMaterial[] = [];
   private readonly haloFillMats: THREE.MeshBasicMaterial[] = [];
@@ -428,6 +540,7 @@ export class IceGenerator {
     this.landingRingGeo.rotateX(-Math.PI / 2);
     this.critterScarfGeo.rotateX(Math.PI / 2);
     this.critterArmGeo.translate(0, -0.15, 0);
+    this.orbStarGeo.scale(1.15, 1.15, 1.15);
 
     for (const band of RAINBOW_BANDS) {
       this.bandThreeColors.push(new THREE.Color(band.hex));
@@ -466,6 +579,49 @@ export class IceGenerator {
               vec3 col = mix(uColor * 1.15, uCoreColor * 1.9, pow(fresnel, 1.5)) + uColor * coreSheen;
               float alpha = clamp(0.28 + fresnel * 0.85, 0.0, 1.0);
               gl_FragColor = vec4(col, alpha);
+            }
+          `,
+        })
+      );
+      this.orbStarMats.push(
+        new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uColor: { value: new THREE.Color(band.hex) },
+            uCoreColor: { value: new THREE.Color(band.coreHex) },
+          },
+          vertexShader: /* glsl */ `
+            attribute float aRadial;
+            varying float vRadial;
+            varying vec3 vNormalView;
+            varying vec3 vViewPos;
+            void main() {
+              vRadial = aRadial;
+              vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+              vViewPos = -mvPosition.xyz;
+              vNormalView = normalize(normalMatrix * normal);
+              gl_Position = projectionMatrix * mvPosition;
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform float uTime;
+            uniform vec3 uColor;
+            uniform vec3 uCoreColor;
+            varying float vRadial;
+            varying vec3 vNormalView;
+            varying vec3 vViewPos;
+            void main() {
+              vec3 n = normalize(vNormalView);
+              vec3 v = normalize(vViewPos);
+              float facet = 0.7 + 0.3 * abs(dot(n, v));
+              float rim = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 2.0);
+              float twinkle = 0.9 + 0.14 * sin(uTime * 5.2);
+              vec3 heart = uCoreColor * 1.65;
+              vec3 tips = uColor * 1.45;
+              vec3 col = mix(heart, tips, smoothstep(0.08, 1.0, vRadial)) * facet * twinkle + uCoreColor * rim * 0.45;
+              gl_FragColor = vec4(col, 1.0);
+              #include <tonemapping_fragment>
+              #include <colorspace_fragment>
             }
           `,
         })
@@ -587,6 +743,17 @@ export class IceGenerator {
     }
     this.orbs.length = 0;
 
+    for (const ribbon of this.holdRibbons) {
+      this.disposeRibbon(ribbon);
+    }
+    this.holdRibbons.length = 0;
+    this.growingRibbonByBand.fill(null);
+    this.bandRibbonCooldown.fill(0);
+    this.activeRibbonId = -1;
+    this.recentlyExitedRibbonEndS = Number.NEGATIVE_INFINITY;
+    this.recentlyExitedRibbonBand = -1;
+    this.ribbonSparkAccum = 0;
+
     for (let i = 0; i < MAX_FLAME_PARTICLES; i++) {
       this.flamePool[i].active = false;
       this.flamePositions[i * 3 + 1] = -999;
@@ -597,11 +764,84 @@ export class IceGenerator {
     this.lastSpawnS = 0;
     this.waveCounter = 0;
     this.nextId = 1;
+    this.nextRibbonId = 1;
     this.removedOrbIds.clear();
+    this.trailHeadOrbIds.clear();
   }
 
   getActiveOrbCount(): number {
     return this.orbs.length;
+  }
+
+  isOrbStar(orbId: number): boolean {
+    const landed = this.orbs.find((o) => o.id === orbId);
+    if (landed) return landed.isStar;
+    return this.trailHeadOrbIds.has(orbId);
+  }
+
+  getHoldRibbonsInfo(): HoldRibbonInfo[] {
+    return this.holdRibbons.map((r) => ({
+      id: r.id,
+      headOrbId: r.headOrbId,
+      bandIndex: r.bandIndex,
+      state: r.state,
+      visible: r.mesh.visible,
+      startS: r.points[0]?.s ?? 0,
+      endS: r.points[r.points.length - 1]?.s ?? 0,
+      sealed: r.sealed,
+      pointCount: r.points.length,
+    }));
+  }
+
+  getActiveRibbonRideState(): ActiveRibbonRideState {
+    if (this.activeRibbonId === -1) {
+      return { active: false, bandIndex: -1, ribbonId: -1, strength: 0 };
+    }
+    const r = this.holdRibbons.find((h) => h.id === this.activeRibbonId);
+    if (!r || r.state !== 'active') {
+      return { active: false, bandIndex: -1, ribbonId: -1, strength: 0 };
+    }
+    return {
+      active: true,
+      bandIndex: r.bandIndex,
+      ribbonId: r.id,
+      strength: Math.max(0.5, r.activeBlend),
+    };
+  }
+
+  /**
+   * Spawns a host-authoritative hold ribbon received over the network on multiplayer guests.
+   */
+  spawnNetworkRibbon(data: SharedHoldRibbonSpawn, skaterS = 0): void {
+    if (data.id >= this.nextRibbonId) {
+      this.nextRibbonId = data.id + 1;
+    }
+    const lastS = data.points[data.points.length - 1]?.s ?? 0;
+    if (lastS < skaterS - 25) return;
+    const existing = this.holdRibbons.find((r) => r.id === data.id);
+    if (existing) {
+      this.mergeRibbonPoints(existing, data.points, data.sealed);
+      return;
+    }
+    const ribbon = this.createHoldRibbon(
+      data.id,
+      data.headOrbId,
+      data.bandIndex,
+      data.chorusFactor,
+      data.points,
+      data.sealed
+    );
+    this.holdRibbons.push(ribbon);
+    this.enforceRibbonCap();
+  }
+
+  /**
+   * Extends or seals a host-authoritative hold ribbon on multiplayer guests.
+   */
+  extendNetworkRibbon(update: SharedHoldRibbonExtend): void {
+    const existing = this.holdRibbons.find((r) => r.id === update.id);
+    if (!existing) return;
+    this.mergeRibbonPoints(existing, update.points, update.sealed);
   }
 
   /**
@@ -727,6 +967,9 @@ export class IceGenerator {
     const spawnLeadExtraDist = Math.max(0, options?.spawnLeadExtraDist ?? 0);
 
     this.spawnCooldown = Math.max(0, this.spawnCooldown - dt);
+    for (let b = 0; b < 7; b++) {
+      this.bandRibbonCooldown[b] = Math.max(0, this.bandRibbonCooldown[b] - dt);
+    }
 
     const lookaheadDist = THREE.MathUtils.clamp(
       spawnAnchorSpeed * lookaheadSec + spawnLeadExtraDist,
@@ -738,6 +981,9 @@ export class IceGenerator {
     if (this.lastSpawnS > spawnAnchorS + lookaheadDist + 40) {
       this.lastSpawnS = spawnAnchorS + lookaheadDist - 3.4;
     }
+
+    const spawnedBatch: SharedOrbSpawn[] = [];
+    const beatSpawnByBand = new Map<number, SharedOrbSpawn>();
 
     if (generateOrbs && features.triggeredBands.length > 0 && this.spawnCooldown <= 0) {
       // Cap orb density around the active spawn anchor so trailing orbs between
@@ -936,7 +1182,18 @@ export class IceGenerator {
                 -1.0,
                 1.0
               );
-              desiredDs.push(normalizedLat * usableHalf);
+              let laneD = normalizedLat * usableHalf;
+              // Gently align same-color beat orbs near an active growing ribbon so trails flow through them
+              const growingSame = this.growingRibbonByBand[bandIndex];
+              if (growingSame && growingSame.points.length > 0) {
+                const tipD = growingSame.points[growingSame.points.length - 1].d;
+                laneD = THREE.MathUtils.clamp(
+                  THREE.MathUtils.lerp(laneD, tipD, 0.55),
+                  -usableHalf,
+                  usableHalf
+                );
+              }
+              desiredDs.push(laneD);
             }
           }
         }
@@ -947,7 +1204,6 @@ export class IceGenerator {
           MIN_ORB_LATERAL_GAP
         );
 
-        const spawnedBatch: SharedOrbSpawn[] = [];
         for (let i = 0; i < toSpawn.length; i++) {
           const bandIndex = toSpawn[i];
           const orbId = this.nextId++;
@@ -963,18 +1219,18 @@ export class IceGenerator {
             getTreeAnchor,
             treeSOffset
           );
-          spawnedBatch.push({
+          const orbData: SharedOrbSpawn = {
             id: orbId,
             bandIndex,
             s: baseTargetS,
             d: resolvedDs[i],
             chorusFactor,
             treeSOffset,
-          });
-        }
-
-        if (spawnedBatch.length > 0) {
-          options?.onSpawnOrbs?.(spawnedBatch);
+          };
+          spawnedBatch.push(orbData);
+          if (!beatSpawnByBand.has(bandIndex)) {
+            beatSpawnByBand.set(bandIndex, orbData);
+          }
         }
 
         this.lastSpawnS = baseTargetS;
@@ -983,6 +1239,22 @@ export class IceGenerator {
           ? MIN_SPAWN_INTERVAL_SEC * 0.85
           : MIN_SPAWN_INTERVAL_SEC;
       }
+    }
+
+    if (generateOrbs) {
+      this.updateHostHoldRibbons(
+        features,
+        spawnAnchorS + lookaheadDist,
+        chorusFactor,
+        beatSpawnByBand,
+        spawnedBatch,
+        getTreeAnchor,
+        options
+      );
+    }
+
+    if (spawnedBatch.length > 0) {
+      options?.onSpawnOrbs?.(spawnedBatch);
     }
 
     const pruneBeforeS =
@@ -995,13 +1267,100 @@ export class IceGenerator {
     this.updateCritters(dt, critterCutoffS);
     this.updateSnowballs(dt, chorusFactor, pruneBeforeS);
     this.updateOrbs(dt, skaterS, orbCutoffS);
+    this.updateHoldRibbonVisuals(dt, orbCutoffS);
     this.updateFlameParticles(dt);
+  }
+
+  /**
+   * Evaluates strict-hold tracking on the currently active hold ribbon.
+   * Staying on the rail keeps it lit (speed boost + orb protection); steering off
+   * beyond `RIBBON_STRICT_HOLD_GRACE_SEC` extinguishes it permanently for its remainder.
+   */
+  updateRibbonRide(
+    dt: number,
+    skaterS: number,
+    skaterD: number,
+    bladeHalfSpan = REGULAR_STANCE_HALF_WIDTH,
+    chorusFactor = 0
+  ): ActiveRibbonRideState {
+    this.recentlyExitedRibbonEndS = Number.NEGATIVE_INFINITY;
+    this.recentlyExitedRibbonBand = -1;
+    if (this.activeRibbonId === -1) {
+      return { active: false, bandIndex: -1, ribbonId: -1, strength: 0 };
+    }
+
+    const ribbon = this.holdRibbons.find((r) => r.id === this.activeRibbonId);
+    if (!ribbon || ribbon.state !== 'active' || ribbon.points.length === 0) {
+      this.activeRibbonId = -1;
+      return { active: false, bandIndex: -1, ribbonId: -1, strength: 0 };
+    }
+
+    const startS = ribbon.points[0].s;
+    const endS = ribbon.points[ribbon.points.length - 1].s;
+
+    if (skaterS > endS + 0.35) {
+      // Cleanly reached the end of the hold ribbon
+      this.recentlyExitedRibbonEndS = endS;
+      this.recentlyExitedRibbonBand = ribbon.bandIndex;
+      ribbon.state = 'extinguished';
+      ribbon.vanishing = true;
+      this.activeRibbonId = -1;
+      return { active: false, bandIndex: -1, ribbonId: -1, strength: 0 };
+    }
+
+    if (skaterS >= startS - 1.5) {
+      const ribbonD = sampleRibbonDAtS(ribbon.points, skaterS);
+      const rideHalfW = RIBBON_RIDE_HALF_WIDTH + bladeHalfSpan;
+      const onRail = ribbonD !== null && Math.abs(skaterD - ribbonD) <= rideHalfW;
+
+      if (onRail) {
+        ribbon.offRailTimer = 0;
+        // Emit energetic blade sparks in the ribbon's color while riding
+        this.ribbonSparkAccum += dt * 36;
+        if (this.ribbonSparkAccum >= 1) {
+          this.spline.toWorld(skaterS, skaterD, 0.2, this.scratchVec, chorusFactor);
+          while (this.ribbonSparkAccum >= 1) {
+            this.ribbonSparkAccum -= 1;
+            this.spawnOrbFlameWisp(
+              this.scratchVec.x,
+              this.scratchVec.y,
+              this.scratchVec.z,
+              ribbon.bandIndex,
+              0.78
+            );
+          }
+        }
+      } else {
+        ribbon.offRailTimer += dt;
+        if (ribbon.offRailTimer > RIBBON_STRICT_HOLD_GRACE_SEC) {
+          // Player stepped off the trail -> extinguish and vanish the trail cleanly
+          ribbon.state = 'extinguished';
+          ribbon.vanishing = true;
+          if (this.growingRibbonByBand[ribbon.bandIndex] === ribbon) {
+            this.growingRibbonByBand[ribbon.bandIndex] = null;
+          }
+          this.activeRibbonId = -1;
+          return { active: false, bandIndex: -1, ribbonId: -1, strength: 0 };
+        }
+      }
+    }
+
+    return {
+      active: true,
+      bandIndex: ribbon.bandIndex,
+      ribbonId: ribbon.id,
+      strength: Math.max(0.6, ribbon.activeBlend),
+    };
   }
 
   /**
    * Exact swept intersection check between the skater's trail footprint
    * (twin trails + space between them in regular stance; single center trail when tucking)
    * and each orb's exact ground hitbox circle (`ORB_HITBOX_RADIUS`).
+   *
+   * While riding an active hold ribbon, the skater can still collect same-color orbs
+   * along the trail, while being protected from collecting any different-color orbs
+   * until they exit the stream.
    */
   collectOrbsAt(
     skaterS: number,
@@ -1011,17 +1370,64 @@ export class IceGenerator {
     bladeHalfSpan = REGULAR_STANCE_HALF_WIDTH,
     prevBladeHalfSpan = bladeHalfSpan
   ): OrbCollectionEvent[] {
+    // Check if an active ribbon is currently protecting the skater from other-color orbs
+    let protectedUntilS = this.recentlyExitedRibbonEndS;
+    let protectedAllowedBand = this.recentlyExitedRibbonBand;
+    let ridingActiveRibbon: HoldRibbon | null = null;
+
+    if (this.activeRibbonId !== -1) {
+      const activeRibbon = this.holdRibbons.find((r) => r.id === this.activeRibbonId);
+      if (activeRibbon && activeRibbon.state === 'active' && activeRibbon.points.length > 0) {
+        const endS = activeRibbon.points[activeRibbon.points.length - 1].s;
+        if (skaterS <= endS + 0.35) {
+          ridingActiveRibbon = activeRibbon;
+          protectedUntilS = Math.max(protectedUntilS, endS + 0.35);
+          protectedAllowedBand = activeRibbon.bandIndex;
+        } else {
+          // Crossed past ribbon tail before updateRibbonRide ran
+          activeRibbon.state = 'extinguished';
+          activeRibbon.vanishing = true;
+          this.activeRibbonId = -1;
+          protectedUntilS = Math.max(protectedUntilS, endS);
+          protectedAllowedBand = activeRibbon.bandIndex;
+        }
+      } else {
+        this.activeRibbonId = -1;
+      }
+    }
+
     const collected: OrbCollectionEvent[] = [];
     const w0 = prevBladeHalfSpan + TUCK_TRAIL_HALF_WIDTH;
     const w1 = bladeHalfSpan + TUCK_TRAIL_HALF_WIDTH;
     const minS = Math.min(prevS, skaterS) - ORB_HITBOX_RADIUS;
     const maxS = Math.max(prevS, skaterS) + ORB_HITBOX_RADIUS;
 
-    for (let i = this.orbs.length - 1; i >= 0; i--) {
+    // Collect candidates in ascending `s` order so an earlier head orb activates
+    // stream protection before any overlapping different-color orb right behind it
+    const candidates: RiverOrb[] = [];
+    for (let i = 0; i < this.orbs.length; i++) {
       const orb = this.orbs[i];
       if (orb.collected) continue;
-
       if (orb.s < minS || orb.s > maxS) continue;
+      // Same-color orbs remain collectible on the active stream; other colors are protected
+      if (
+        orb.s <= protectedUntilS + 0.25 &&
+        protectedAllowedBand !== -1 &&
+        orb.bandIndex !== protectedAllowedBand
+      ) {
+        continue;
+      }
+      candidates.push(orb);
+    }
+    candidates.sort((a, b) => a.s - b.s);
+
+    for (const orb of candidates) {
+      if (
+        ridingActiveRibbon !== null &&
+        orb.bandIndex !== ridingActiveRibbon.bandIndex
+      ) {
+        continue;
+      }
 
       if (
         doesTrailBandHitOrb(
@@ -1038,11 +1444,18 @@ export class IceGenerator {
       ) {
         orb.collected = true;
         this.removedOrbIds.add(orb.id);
+
+        const activatedRibbon = this.activateRibbonForHeadOrb(orb.id, ridingActiveRibbon);
+        if (activatedRibbon) {
+          ridingActiveRibbon = activatedRibbon;
+        }
+
         collected.push({
           id: orb.id,
           bandIndex: orb.bandIndex,
           s: orb.s,
           d: orb.d,
+          activatedRibbonId: activatedRibbon ? activatedRibbon.id : undefined,
         });
 
         this.spawnBurst(
@@ -1050,11 +1463,14 @@ export class IceGenerator {
           orb.group.position.y + 0.78,
           orb.group.position.z,
           orb.bandIndex,
-          24
+          activatedRibbon ? 30 : 24
         );
 
-        this.group.remove(orb.group);
-        this.orbs.splice(i, 1);
+        const idx = this.orbs.indexOf(orb);
+        if (idx !== -1) {
+          this.group.remove(orb.group);
+          this.orbs.splice(idx, 1);
+        }
       }
     }
 
@@ -1395,16 +1811,12 @@ export class IceGenerator {
     }
   }
 
-  private spawnOrb(
-    orbId: number,
-    bandIndex: number,
-    s: number,
-    d: number,
-    chorusFactor: number
-  ): void {
-    const orbGroup = new THREE.Group();
-    this.spline.toWorld(s, d, 0, this.scratchVec, chorusFactor);
-    orbGroup.position.set(this.scratchVec.x, 0, this.scratchVec.z);
+  private createOrbVisualMesh(bandIndex: number, isStar: boolean): THREE.Mesh {
+    if (isStar) {
+      const starMesh = new THREE.Mesh(this.orbStarGeo, this.orbStarMats[bandIndex]);
+      starMesh.position.y = 0.86;
+      return starMesh;
+    }
 
     const orbMesh = new THREE.Mesh(this.orbOuterGeo, this.orbOuterMats[bandIndex]);
     orbMesh.position.y = 0.78;
@@ -1417,6 +1829,44 @@ export class IceGenerator {
       this.ornamentHangerMat
     );
     orbMesh.add(hangerMesh);
+    return orbMesh;
+  }
+
+  private registerTrailHeadOrb(orbId: number): void {
+    this.trailHeadOrbIds.add(orbId);
+    while (this.trailHeadOrbIds.size > 512) {
+      const oldest = this.trailHeadOrbIds.values().next().value;
+      if (oldest === undefined) break;
+      this.trailHeadOrbIds.delete(oldest);
+    }
+
+    // If this head orb already landed on the ice (e.g. guest received ORB_SPAWN_BATCH before HOLD_RIBBON_SPAWN),
+    // immediately upgrade its mesh to the 5-pointed star!
+    const existing = this.orbs.find((o) => o.id === orbId && !o.collected);
+    if (existing && !existing.isStar) {
+      existing.group.remove(existing.orbMesh);
+      const starMesh = this.createOrbVisualMesh(existing.bandIndex, true);
+      starMesh.rotation.copy(existing.orbMesh.rotation);
+      starMesh.scale.copy(existing.orbMesh.scale);
+      existing.group.add(starMesh);
+      existing.orbMesh = starMesh;
+      existing.isStar = true;
+    }
+  }
+
+  private spawnOrb(
+    orbId: number,
+    bandIndex: number,
+    s: number,
+    d: number,
+    chorusFactor: number
+  ): void {
+    const orbGroup = new THREE.Group();
+    this.spline.toWorld(s, d, 0, this.scratchVec, chorusFactor);
+    orbGroup.position.set(this.scratchVec.x, 0, this.scratchVec.z);
+
+    const isStar = this.trailHeadOrbIds.has(orbId);
+    const orbMesh = this.createOrbVisualMesh(bandIndex, isStar);
 
     // Exact 1:1 hitbox ground circle (crisp outer ring + subtle translucent inner footprint)
     const haloMesh = new THREE.Mesh(this.haloGeo, this.haloMats[bandIndex]);
@@ -1437,6 +1887,7 @@ export class IceGenerator {
       d,
       age: 0,
       collected: false,
+      isStar,
       flameAccum: 0,
       group: orbGroup,
       orbMesh,
@@ -1462,6 +1913,9 @@ export class IceGenerator {
     minRetainS = skaterS - 20
   ): void {
     const time = performance.now() * 0.001;
+    for (let b = 0; b < this.orbStarMats.length; b++) {
+      this.orbStarMats[b].uniforms.uTime.value = time;
+    }
     for (let i = this.orbs.length - 1; i >= 0; i--) {
       const orb = this.orbs[i];
       if (orb.s < minRetainS) {
@@ -1473,9 +1927,9 @@ export class IceGenerator {
 
       const pop = Math.min(1, orb.age / 0.14);
       const bob = Math.sin(time * 3.2 + orb.id * 1.1) * 0.09;
-      orb.orbMesh.position.y = 0.78 + bob;
+      orb.orbMesh.position.y = (orb.isStar ? 0.86 : 0.78) + bob;
       orb.orbMesh.scale.setScalar(0.35 + 0.65 * pop);
-      orb.orbMesh.rotation.y += dt * 1.8;
+      orb.orbMesh.rotation.y += dt * (orb.isStar ? 2.35 : 1.8);
 
       // Keep ground hitbox circle at exact 1.0 scale once popped in so visual edge === hitbox edge
       orb.haloMesh.scale.setScalar(pop);
@@ -1633,5 +2087,717 @@ export class IceGenerator {
       this.flameGeo.attributes.position.needsUpdate = true;
       this.flameGeo.attributes.color.needsUpdate = true;
     }
+  }
+
+  private computeSustainedBandLaneD(
+    bandIndex: number,
+    s: number,
+    pan: number,
+    usableHalf: number
+  ): number {
+    const pitchSpread = ((bandIndex - 3) / 3) * 0.72;
+    const smoothFlow = Math.sin(s * 0.045 + bandIndex * 1.35) * 0.24;
+    const normalized = THREE.MathUtils.clamp(
+      pan * 0.55 + pitchSpread * 0.78 + smoothFlow,
+      -1,
+      1
+    );
+    return normalized * usableHalf;
+  }
+
+  private updateHostHoldRibbons(
+    features: AudioFeatures,
+    horizonS: number,
+    chorusFactor: number,
+    beatSpawnByBand: ReadonlyMap<number, SharedOrbSpawn>,
+    spawnedBatch: SharedOrbSpawn[],
+    getTreeAnchor?: TreeAnchorLookup,
+    options?: IceUpdateOptions
+  ): void {
+    const sustainedFlags = features.bandSustained;
+    if (!sustainedFlags || sustainedFlags.length < 7) {
+      return;
+    }
+
+    const horizonSample = this.spline.sample(horizonS, chorusFactor, this.scratchSample);
+    const horizonUsableHalf = Math.max(3.0, horizonSample.halfWidth - ORB_WALL_MARGIN);
+
+    // 1. Extend or seal currently growing ribbons
+    const bandsNeedingHeadOrb: number[] = [];
+    for (let b = 0; b < 7; b++) {
+      const isSustained = Boolean(sustainedFlags[b]);
+      const growing = this.growingRibbonByBand[b];
+
+      if (growing) {
+        const startS = growing.points[0]?.s ?? horizonS;
+        const lastPt = growing.points[growing.points.length - 1];
+        const lengthM = lastPt ? lastPt.s - startS : 0;
+        const reachedCap =
+          lengthM >= MAX_RIBBON_LENGTH_M || growing.points.length >= MAX_RIBBON_POINTS;
+
+        if (!isSustained || reachedCap) {
+          // Guide the sealed trail right into a same-color orb at its tail if none sits there already
+          if (lastPt && lengthM >= 4.0) {
+            const hasTailOrb = this.hasSameColorOrbNear(
+              b,
+              lastPt.s,
+              lastPt.d,
+              4.5,
+              spawnedBatch
+            );
+            if (!hasTailOrb) {
+              const tailSample = this.spline.sample(
+                lastPt.s,
+                chorusFactor,
+                this.scratchSample
+              );
+              const tailOrbId = this.nextId++;
+              const treeSOffset = (b % 2 === 0 ? -1 : 1) * 1.6;
+              this.spawnTreeCritterThrow(
+                tailOrbId,
+                b,
+                lastPt.s,
+                lastPt.d,
+                tailSample.halfWidth,
+                chorusFactor,
+                getTreeAnchor,
+                treeSOffset
+              );
+              spawnedBatch.push({
+                id: tailOrbId,
+                bandIndex: b,
+                s: lastPt.s,
+                d: lastPt.d,
+                chorusFactor,
+                treeSOffset,
+              });
+            }
+          }
+
+          growing.sealed = true;
+          this.growingRibbonByBand[b] = null;
+          if (reachedCap && isSustained) {
+            // Brief clean gap before seeding a fresh head orb + next ribbon segment
+            this.bandRibbonCooldown[b] = RIBBON_RESEED_COOLDOWN_SEC;
+          }
+          const unsent = growing.points.slice(growing.lastBroadcastPointCount);
+          growing.lastBroadcastPointCount = growing.points.length;
+          options?.onExtendRibbon?.({
+            id: growing.id,
+            points: unsent,
+            sealed: true,
+          });
+        } else if (lastPt && horizonS - lastPt.s >= RIBBON_STEP_S) {
+          const pan = features.bandPansArray[b] ?? 0;
+          const beatSame = beatSpawnByBand.get(b);
+          let curS = lastPt.s;
+          let curD = lastPt.d;
+          while (
+            horizonS - curS >= RIBBON_STEP_S &&
+            growing.points.length < MAX_RIBBON_POINTS &&
+            curS - startS < MAX_RIBBON_LENGTH_M
+          ) {
+            const nextS = curS + RIBBON_STEP_S;
+            // Lead the trail smoothly toward any upcoming orb of the same color!
+            const upcomingSame = this.findUpcomingSameColorOrb(
+              b,
+              curS - 0.5,
+              curS + 34,
+              beatSame
+            );
+            const targetD = upcomingSame
+              ? upcomingSame.d
+              : this.computeSustainedBandLaneD(b, nextS, pan, horizonUsableHalf);
+            const maxStepD = upcomingSame
+              ? RIBBON_STEP_S * 0.38
+              : RIBBON_STEP_S * 0.24;
+            const deltaD = THREE.MathUtils.clamp(targetD - curD, -maxStepD, maxStepD);
+            curD = THREE.MathUtils.clamp(
+              curD + deltaD,
+              -horizonUsableHalf,
+              horizonUsableHalf
+            );
+            curS = nextS;
+            growing.points.push({ s: curS, d: curD });
+            growing.dirty = true;
+          }
+
+          if (growing.points.length - growing.lastBroadcastPointCount >= 3) {
+            const unsent = growing.points.slice(growing.lastBroadcastPointCount);
+            growing.lastBroadcastPointCount = growing.points.length;
+            options?.onExtendRibbon?.({
+              id: growing.id,
+              points: unsent,
+              sealed: false,
+            });
+          }
+        }
+      } else if (isSustained && this.bandRibbonCooldown[b] <= 0) {
+        // Attach to a beat orb that just spawned for this band, or queue a dedicated head orb
+        const beatOrb = beatSpawnByBand.get(b);
+        if (beatOrb) {
+          this.startHostRibbonAtHeadOrb(beatOrb, horizonUsableHalf, features, options);
+        } else {
+          bandsNeedingHeadOrb.push(b);
+        }
+      }
+    }
+
+    // 2. Spawn dedicated head orbs for sustained bands that didn't fire via transient flux
+    if (bandsNeedingHeadOrb.length > 0) {
+      const headS = Math.max(horizonS, this.lastSpawnS + 1.5);
+      const headSample = this.spline.sample(headS, chorusFactor, this.scratchSample);
+      const headUsableHalf = Math.max(3.0, headSample.halfWidth - ORB_WALL_MARGIN);
+
+      const desiredDs = bandsNeedingHeadOrb.map((b) =>
+        this.computeSustainedBandLaneD(
+          b,
+          headS,
+          features.bandPansArray[b] ?? 0,
+          headUsableHalf
+        )
+      );
+      const resolvedDs = spreadConcurrentLanes(
+        desiredDs,
+        headUsableHalf,
+        MIN_ORB_LATERAL_GAP
+      );
+
+      for (let i = 0; i < bandsNeedingHeadOrb.length; i++) {
+        const bandIndex = bandsNeedingHeadOrb[i];
+        const orbId = this.nextId++;
+        const treeSOffset = (i === 0 ? 0 : i % 2 === 1 ? -3.0 : 3.0) * Math.ceil(i / 2);
+        this.spawnTreeCritterThrow(
+          orbId,
+          bandIndex,
+          headS,
+          resolvedDs[i],
+          headSample.halfWidth,
+          chorusFactor,
+          getTreeAnchor,
+          treeSOffset
+        );
+        const orbData: SharedOrbSpawn = {
+          id: orbId,
+          bandIndex,
+          s: headS,
+          d: resolvedDs[i],
+          chorusFactor,
+          treeSOffset,
+        };
+        spawnedBatch.push(orbData);
+        this.startHostRibbonAtHeadOrb(orbData, headUsableHalf, features, options);
+      }
+
+      if (headS > this.lastSpawnS) {
+        this.lastSpawnS = headS;
+      }
+    }
+  }
+
+  private findUpcomingSameColorOrb(
+    bandIndex: number,
+    minS: number,
+    maxS: number,
+    beatOrb?: SharedOrbSpawn
+  ): { s: number; d: number } | null {
+    let best: { s: number; d: number } | null = null;
+    if (beatOrb && beatOrb.bandIndex === bandIndex && beatOrb.s >= minS && beatOrb.s <= maxS) {
+      best = { s: beatOrb.s, d: beatOrb.d };
+    }
+    for (let i = 0; i < this.orbs.length; i++) {
+      const o = this.orbs[i];
+      if (o.collected || o.bandIndex !== bandIndex) continue;
+      if (o.s >= minS && o.s <= maxS && (!best || o.s < best.s)) {
+        best = { s: o.s, d: o.d };
+      }
+    }
+    for (let i = 0; i < this.snowballs.length; i++) {
+      const sb = this.snowballs[i];
+      if (sb.bandIndex !== bandIndex) continue;
+      if (sb.targetS >= minS && sb.targetS <= maxS && (!best || sb.targetS < best.s)) {
+        best = { s: sb.targetS, d: sb.targetD };
+      }
+    }
+    for (let i = 0; i < this.critters.length; i++) {
+      const c = this.critters[i];
+      if (c.thrown || c.bandIndex !== bandIndex) continue;
+      if (c.targetS >= minS && c.targetS <= maxS && (!best || c.targetS < best.s)) {
+        best = { s: c.targetS, d: c.targetD };
+      }
+    }
+    return best;
+  }
+
+  private hasSameColorOrbNear(
+    bandIndex: number,
+    s: number,
+    d: number,
+    radiusS: number,
+    spawnedBatch: readonly SharedOrbSpawn[]
+  ): boolean {
+    const maxLat = 2.6;
+    for (let i = 0; i < spawnedBatch.length; i++) {
+      const o = spawnedBatch[i];
+      if (o.bandIndex === bandIndex && Math.abs(o.s - s) <= radiusS && Math.abs(o.d - d) <= maxLat) {
+        return true;
+      }
+    }
+    for (let i = 0; i < this.orbs.length; i++) {
+      const o = this.orbs[i];
+      if (!o.collected && o.bandIndex === bandIndex && Math.abs(o.s - s) <= radiusS && Math.abs(o.d - d) <= maxLat) {
+        return true;
+      }
+    }
+    for (let i = 0; i < this.snowballs.length; i++) {
+      const sb = this.snowballs[i];
+      if (sb.bandIndex === bandIndex && Math.abs(sb.targetS - s) <= radiusS && Math.abs(sb.targetD - d) <= maxLat) {
+        return true;
+      }
+    }
+    for (let i = 0; i < this.critters.length; i++) {
+      const c = this.critters[i];
+      if (!c.thrown && c.bandIndex === bandIndex && Math.abs(c.targetS - s) <= radiusS && Math.abs(c.targetD - d) <= maxLat) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private startHostRibbonAtHeadOrb(
+    headOrb: SharedOrbSpawn,
+    usableHalf: number,
+    features: AudioFeatures,
+    options?: IceUpdateOptions
+  ): void {
+    const ribbonId = this.nextRibbonId++;
+    const pan = features.bandPansArray[headOrb.bandIndex] ?? 0;
+    const nextS = headOrb.s + RIBBON_STEP_S;
+    const upcomingSame = this.findUpcomingSameColorOrb(
+      headOrb.bandIndex,
+      headOrb.s + 0.5,
+      headOrb.s + 34
+    );
+    const targetD = upcomingSame
+      ? upcomingSame.d
+      : this.computeSustainedBandLaneD(headOrb.bandIndex, nextS, pan, usableHalf);
+    const maxStepD = RIBBON_STEP_S * 0.28;
+    const nextD = THREE.MathUtils.clamp(
+      headOrb.d + THREE.MathUtils.clamp(targetD - headOrb.d, -maxStepD, maxStepD),
+      -usableHalf,
+      usableHalf
+    );
+
+    const initialPoints: HoldRibbonPoint[] = [
+      { s: headOrb.s, d: headOrb.d },
+      { s: nextS, d: nextD },
+    ];
+    const ribbon = this.createHoldRibbon(
+      ribbonId,
+      headOrb.id,
+      headOrb.bandIndex,
+      headOrb.chorusFactor,
+      initialPoints,
+      false
+    );
+    ribbon.lastBroadcastPointCount = initialPoints.length;
+    this.holdRibbons.push(ribbon);
+    this.growingRibbonByBand[headOrb.bandIndex] = ribbon;
+    this.enforceRibbonCap();
+
+    options?.onSpawnRibbon?.({
+      id: ribbonId,
+      headOrbId: headOrb.id,
+      bandIndex: headOrb.bandIndex,
+      chorusFactor: headOrb.chorusFactor,
+      points: initialPoints.map((p) => ({ s: p.s, d: p.d })),
+      sealed: false,
+    });
+  }
+
+  private createHoldRibbon(
+    id: number,
+    headOrbId: number,
+    bandIndex: number,
+    chorusFactor: number,
+    initialPoints: readonly HoldRibbonPoint[],
+    sealed: boolean
+  ): HoldRibbon {
+    const band = RAINBOW_BANDS[bandIndex] ?? RAINBOW_BANDS[0];
+    const maxVerts = MAX_RIBBON_RENDER_SAMPLES * 2;
+    const maxIndices = (MAX_RIBBON_RENDER_SAMPLES - 1) * 6;
+
+    const positions = new Float32Array(maxVerts * 3);
+    const uvs = new Float32Array(maxVerts * 2);
+    const indices = new Uint16Array(maxIndices);
+    let idxPtr = 0;
+    for (let i = 0; i < MAX_RIBBON_RENDER_SAMPLES - 1; i++) {
+      const a = i * 2;
+      const b = a + 2;
+      indices[idxPtr++] = a;
+      indices[idxPtr++] = a + 1;
+      indices[idxPtr++] = b;
+      indices[idxPtr++] = a + 1;
+      indices[idxPtr++] = b + 1;
+      indices[idxPtr++] = b;
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    geometry.setDrawRange(0, 0);
+
+    const material = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(band.hex) },
+        uCoreColor: { value: new THREE.Color(band.coreHex) },
+        uActivationFlash: { value: 0 },
+        uRevealDist: { value: 0 },
+        uVanish: { value: 1 },
+        uRibbonLength: { value: 2 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform vec3 uCoreColor;
+        uniform float uActivationFlash;
+        uniform float uRevealDist;
+        uniform float uVanish;
+        uniform float uRibbonLength;
+
+        varying vec2 vUv;
+
+        void main() {
+          // Smoothly narrows as it vanishes when the player leaves the rail
+          float halfFrac = 0.94 * mix(0.35, 1.0, uVanish);
+          float centered = abs(vUv.x - 0.5) * 2.0;
+          float edgeDist = clamp(centered / max(0.05, halfFrac), 0.0, 1.2);
+
+          // Screen-space derivative anti-aliasing keeps edges silky smooth at all grazing angles
+          float aa = max(0.06, fwidth(edgeDist) * 1.75);
+          float outerMask = 1.0 - smoothstep(0.52 - aa, 0.96 + aa * 0.25, edgeDist);
+          float softBody = pow(clamp(1.0 - edgeDist, 0.0, 1.0), 1.55);
+          float edgeRail =
+            smoothstep(0.42 - aa, 0.64, edgeDist) *
+            (1.0 - smoothstep(0.68, 0.92 + aa * 0.25, edgeDist));
+          float core = exp(-edgeDist * edgeDist * 5.2);
+
+          // Soft rounded head & tail caps along length (vUv.y is meters from start)
+          float headFade = smoothstep(0.0, 1.4 + centered * 0.6, vUv.y);
+          float tailFade = smoothstep(0.0, 2.6 + centered * 0.85, max(0.0, uRibbonLength - vUv.y));
+          // Forward unroll reveal sweep when the star orb is collected
+          float revealMask = 1.0 - smoothstep(uRevealDist - 3.8, uRevealDist + 0.6, vUv.y);
+          float revealWave =
+            exp(-pow((vUv.y - uRevealDist) * 0.45, 2.0)) *
+            smoothstep(uRevealDist + 2.2, uRevealDist - 0.5, vUv.y) *
+            smoothstep(uRibbonLength + 2.0, uRibbonLength - 1.5, uRevealDist);
+          float lengthMask = headFade * tailFade * revealMask;
+
+          // Luminous HDR speed-boost rail with smooth forward chevrons & bloom core
+          float chevronPhase = fract(vUv.y * 0.22 - uTime * 3.1 - centered * 0.72);
+          float chevron = smoothstep(0.0, 0.20, chevronPhase) * (1.0 - smoothstep(0.20, 0.48, chevronPhase));
+          float shimmer = 0.88 + 0.12 * sin(vUv.y * 0.85 - uTime * 6.2);
+          vec3 col =
+            uColor * (1.32 * shimmer) +
+            uCoreColor * (
+              core * 1.12 +
+              chevron * 0.8 +
+              edgeRail * 0.42 +
+              uActivationFlash * 1.35 +
+              revealWave * 1.45
+            );
+          float alpha =
+            (softBody * 0.56 + core * 0.36 + chevron * 0.18 + edgeRail * 0.2 + revealWave * 0.35) *
+            outerMask *
+            lengthMask *
+            (uVanish * uVanish);
+
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 3;
+    mesh.position.y = RIBBON_Y_ACTIVE;
+    // Inactive trails stay completely hidden until the player collects their star orb
+    mesh.visible = false;
+    this.group.add(mesh);
+
+    const pts = initialPoints.slice(0, MAX_RIBBON_POINTS).map((p) => ({
+      s: p.s,
+      d: p.d,
+    }));
+
+    const ribbon: HoldRibbon = {
+      id,
+      headOrbId,
+      bandIndex,
+      chorusFactor,
+      points: pts,
+      sealed,
+      state: 'inactive',
+      activeBlend: 0,
+      activationFlash: 0,
+      revealDist: 0,
+      vanishing: false,
+      vanishBlend: 1,
+      offRailTimer: 0,
+      age: 0,
+      lastBroadcastPointCount: pts.length,
+      geometry,
+      positions,
+      uvs,
+      indices,
+      material,
+      mesh,
+      dirty: true,
+    };
+
+    this.registerTrailHeadOrb(headOrbId);
+    this.rebuildHoldRibbonGeometry(ribbon);
+    return ribbon;
+  }
+
+  private mergeRibbonPoints(
+    ribbon: HoldRibbon,
+    newPoints: readonly HoldRibbonPoint[],
+    sealed: boolean
+  ): void {
+    let lastS =
+      ribbon.points.length > 0
+        ? ribbon.points[ribbon.points.length - 1].s
+        : Number.NEGATIVE_INFINITY;
+    for (const pt of newPoints) {
+      if (ribbon.points.length >= MAX_RIBBON_POINTS) break;
+      if (pt.s > lastS + 0.05) {
+        ribbon.points.push({ s: pt.s, d: pt.d });
+        lastS = pt.s;
+        ribbon.dirty = true;
+      }
+    }
+    if (sealed) {
+      ribbon.sealed = true;
+    }
+  }
+
+  private activateRibbonForHeadOrb(
+    orbId: number,
+    previousActiveRibbon: HoldRibbon | null = null
+  ): HoldRibbon | null {
+    for (const ribbon of this.holdRibbons) {
+      if (ribbon.headOrbId === orbId && ribbon.state === 'inactive' && !ribbon.vanishing) {
+        if (previousActiveRibbon && previousActiveRibbon.id !== ribbon.id) {
+          previousActiveRibbon.state = 'extinguished';
+          previousActiveRibbon.vanishing = true;
+        }
+        ribbon.state = 'active';
+        ribbon.activeBlend = 1.0;
+        ribbon.activationFlash = 1.0;
+        ribbon.revealDist = 4.0;
+        ribbon.offRailTimer = 0;
+        ribbon.mesh.visible = true;
+        ribbon.material.uniforms.uRevealDist.value = ribbon.revealDist;
+        this.activeRibbonId = ribbon.id;
+        return ribbon;
+      }
+    }
+    return null;
+  }
+
+  private rebuildHoldRibbonGeometry(ribbon: HoldRibbon): void {
+    const count = ribbon.points.length;
+    if (count < 2) {
+      ribbon.geometry.setDrawRange(0, 0);
+      ribbon.dirty = false;
+      return;
+    }
+
+    const startS = ribbon.points[0].s;
+    const endS = ribbon.points[count - 1].s;
+    ribbon.material.uniforms.uRibbonLength.value = Math.max(1, endS - startS);
+
+    // Subdivide control points with Catmull-Rom cubic interpolation for silky-smooth curves
+    const centerX: number[] = [];
+    const centerZ: number[] = [];
+    const fallbackRx: number[] = [];
+    const fallbackRz: number[] = [];
+    const dists: number[] = [];
+
+    for (let i = 0; i < count - 1; i++) {
+      const p0 = ribbon.points[Math.max(0, i - 1)];
+      const p1 = ribbon.points[i];
+      const p2 = ribbon.points[i + 1];
+      const p3 = ribbon.points[Math.min(count - 1, i + 2)];
+      const subSteps = i === count - 2 ? RIBBON_SUBDIV : RIBBON_SUBDIV - 1;
+
+      for (let sub = 0; sub <= subSteps; sub++) {
+        if (centerX.length >= MAX_RIBBON_RENDER_SAMPLES) break;
+        const t = sub / RIBBON_SUBDIV;
+        const s = p1.s + (p2.s - p1.s) * t;
+        const d = catmullRom(p0.d, p1.d, p2.d, p3.d, t);
+        const sample = this.spline.sample(s, ribbon.chorusFactor, this.scratchSample);
+        centerX.push(sample.x + sample.rx * d);
+        centerZ.push(sample.z + sample.rz * d);
+        fallbackRx.push(sample.rx);
+        fallbackRz.push(sample.rz);
+        dists.push(s - startS);
+      }
+    }
+
+    const sampleCount = centerX.length;
+    if (sampleCount < 2) {
+      ribbon.geometry.setDrawRange(0, 0);
+      ribbon.dirty = false;
+      return;
+    }
+
+    // Build uniform-width quad strip using true path-perpendicular normals along XZ
+    const hw = RIBBON_MAX_HALF_WIDTH;
+    for (let i = 0; i < sampleCount; i++) {
+      const prevIdx = Math.max(0, i - 1);
+      const nextIdx = Math.min(sampleCount - 1, i + 1);
+      const tx = centerX[nextIdx] - centerX[prevIdx];
+      const tz = centerZ[nextIdx] - centerZ[prevIdx];
+      const tLen = Math.hypot(tx, tz);
+      let nx: number;
+      let nz: number;
+      if (tLen > 1e-4) {
+        nx = -tz / tLen;
+        nz = tx / tLen;
+        // Keep consistent right-hand orientation matching river sample.rx/rz
+        if (nx * fallbackRx[i] + nz * fallbackRz[i] < 0) {
+          nx = -nx;
+          nz = -nz;
+        }
+      } else {
+        nx = fallbackRx[i];
+        nz = fallbackRz[i];
+      }
+
+      const cx = centerX[i];
+      const cz = centerZ[i];
+      const distFromStart = dists[i];
+
+      const vLeft = i * 2;
+      ribbon.positions[vLeft * 3] = cx - nx * hw;
+      ribbon.positions[vLeft * 3 + 1] = 0;
+      ribbon.positions[vLeft * 3 + 2] = cz - nz * hw;
+      ribbon.uvs[vLeft * 2] = 0;
+      ribbon.uvs[vLeft * 2 + 1] = distFromStart;
+
+      const vRight = vLeft + 1;
+      ribbon.positions[vRight * 3] = cx + nx * hw;
+      ribbon.positions[vRight * 3 + 1] = 0;
+      ribbon.positions[vRight * 3 + 2] = cz + nz * hw;
+      ribbon.uvs[vRight * 2] = 1;
+      ribbon.uvs[vRight * 2 + 1] = distFromStart;
+    }
+
+    ribbon.geometry.attributes.position.needsUpdate = true;
+    ribbon.geometry.attributes.uv.needsUpdate = true;
+    ribbon.geometry.setDrawRange(0, (sampleCount - 1) * 6);
+    ribbon.dirty = false;
+  }
+
+  private updateHoldRibbonVisuals(dt: number, minRetainS: number): void {
+    const time = performance.now() * 0.001;
+    const activeAlphaUp = 1 - Math.exp(-dt * 18);
+    const activeAlphaDown = 1 - Math.exp(-dt * 9);
+
+    for (let i = this.holdRibbons.length - 1; i >= 0; i--) {
+      const r = this.holdRibbons[i];
+      const endS = r.points[r.points.length - 1]?.s ?? 0;
+
+      if (r.vanishing) {
+        r.vanishBlend = Math.max(0, r.vanishBlend - dt * 4.5);
+      }
+
+      if (endS < minRetainS || (r.vanishing && r.vanishBlend <= 0.005)) {
+        if (this.growingRibbonByBand[r.bandIndex] === r) {
+          this.growingRibbonByBand[r.bandIndex] = null;
+        }
+        if (this.activeRibbonId === r.id) {
+          this.activeRibbonId = -1;
+        }
+        this.disposeRibbon(r);
+        this.holdRibbons.splice(i, 1);
+        continue;
+      }
+
+      if (r.dirty) {
+        this.rebuildHoldRibbonGeometry(r);
+      }
+
+      r.age += dt;
+      if (r.state === 'inactive') {
+        r.mesh.visible = false;
+        continue;
+      }
+
+      r.mesh.visible = true;
+      const startS = r.points[0]?.s ?? 0;
+      const ribbonLen = Math.max(2, endS - startS);
+      r.revealDist = Math.min(ribbonLen + 6.0, r.revealDist + dt * RIBBON_REVEAL_SPEED);
+      const targetActive = r.state === 'active' ? 1 : 0;
+      const blendAlpha = targetActive > r.activeBlend ? activeAlphaUp : activeAlphaDown;
+      r.activeBlend += (targetActive - r.activeBlend) * blendAlpha;
+      if (Math.abs(targetActive - r.activeBlend) < 0.003) {
+        r.activeBlend = targetActive;
+      }
+      r.activationFlash = Math.max(0, r.activationFlash - dt * 3.2);
+
+      r.material.uniforms.uTime.value = time;
+      r.material.uniforms.uActivationFlash.value = r.activationFlash;
+      r.material.uniforms.uRevealDist.value = r.revealDist;
+      r.material.uniforms.uVanish.value = r.vanishBlend;
+    }
+  }
+
+  private enforceRibbonCap(): void {
+    while (this.holdRibbons.length > MAX_HOLD_RIBBONS) {
+      let evictIdx = 0;
+      let minEndS = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < this.holdRibbons.length; i++) {
+        const r = this.holdRibbons[i];
+        if (r.id === this.activeRibbonId) continue;
+        const endS = r.points[r.points.length - 1]?.s ?? 0;
+        if (endS < minEndS) {
+          minEndS = endS;
+          evictIdx = i;
+        }
+      }
+      const evicted = this.holdRibbons[evictIdx];
+      if (this.growingRibbonByBand[evicted.bandIndex] === evicted) {
+        this.growingRibbonByBand[evicted.bandIndex] = null;
+      }
+      this.disposeRibbon(evicted);
+      this.holdRibbons.splice(evictIdx, 1);
+    }
+  }
+
+  private disposeRibbon(ribbon: HoldRibbon): void {
+    this.group.remove(ribbon.mesh);
+    ribbon.geometry.dispose();
+    ribbon.material.dispose();
   }
 }

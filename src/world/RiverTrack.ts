@@ -186,7 +186,7 @@ function createPineChristmasLightsGeometry(): THREE.BufferGeometry {
  * Builds a crisp 3D faceted 5-pointed Bethlehem Christmas star topper (front & back
  * beveled star pyramids) for instancing atop every pine tree during Yellow & Rainbow combos.
  */
-function createChristmasTreeStarGeometry(): THREE.BufferGeometry {
+export function createChristmasTreeStarGeometry(): THREE.BufferGeometry {
   const outerR = 0.64;
   const innerR = 0.27;
   const depth = 0.19;
