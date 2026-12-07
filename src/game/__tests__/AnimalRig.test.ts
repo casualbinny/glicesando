@@ -3,12 +3,17 @@ import { describe, expect, it } from 'vitest';
 import {
   ANIMAL_ANATOMY,
   buildSkinnedAnimalTemplate,
+  getAnimalStanceHalfWidth,
   instantiateAnimalRig,
   RIG_BONE_INDEX,
   RiggedAnimalId,
 } from '../AnimalRig';
 import { SkaterAnimator } from '../SkaterAnimator';
-import { REGULAR_STANCE_HALF_WIDTH, SkaterState } from '../SkaterController';
+import {
+  REGULAR_STANCE_HALF_WIDTH,
+  SkaterController,
+  SkaterState,
+} from '../SkaterController';
 import { updateSquirrelThrowPose } from '../SquirrelAnimator';
 
 function createSyntheticAnimalGroup(): THREE.Group {
@@ -201,5 +206,28 @@ describe('AnimalRig & SkaterAnimator', () => {
     expect(waveArmZ).toBeGreaterThan(0.5);
 
     rig.dispose();
+  });
+
+  it('matches SkaterController bladeHalfSpan 1:1 to each animal visual blade spacing', () => {
+    const controller = new SkaterController();
+    const lp = new THREE.Vector3();
+    const rp = new THREE.Vector3();
+
+    for (const id of ['penguin', 'arctic_fox', 'arctic_wolf', 'seal', 'arctic_owl'] as const) {
+      const tpl = buildSkinnedAnimalTemplate(createSyntheticAnimalGroup(), id)!;
+      const rig = instantiateAnimalRig(id, tpl, true);
+      rig.root.updateMatrixWorld(true);
+      rig.sockets.leftSkate.getWorldPosition(lp);
+      rig.sockets.rightSkate.getWorldPosition(rp);
+      const visualHalfSpan = Math.abs(rp.x - lp.x) * 0.5;
+
+      const configuredHalfSpan = getAnimalStanceHalfWidth(id);
+      expect(configuredHalfSpan).toBeCloseTo(visualHalfSpan, 4);
+
+      controller.setStanceHalfWidth(configuredHalfSpan);
+      controller.reset();
+      expect(controller.state.bladeHalfSpan).toBeCloseTo(visualHalfSpan, 4);
+      rig.dispose();
+    }
   });
 });

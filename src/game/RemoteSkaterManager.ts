@@ -9,6 +9,7 @@ import {
 import { ProceduralTextureSet } from '../world/ProceduralTextures';
 import { RiverSpline, SplineSample } from '../world/RiverSpline';
 import { TrailBoostVisual, WakeMesh } from '../world/WakeMesh';
+import { getAnimalStanceHalfWidth } from './AnimalRig';
 import { AnimalKind, SkaterAvatar } from './SkaterAvatar';
 import { StateFlags, decodeComboFlags } from '../net/binaryState';
 import { SkaterInterpolator } from './skaterInterpolator';
@@ -608,7 +609,8 @@ export class RemoteSkaterManager {
 
       const targetTuck = st.tucking ? 1 : 0;
       st.tuckBlend += (targetTuck - st.tuckBlend) * (1 - Math.exp(-dt * 14));
-      st.bladeHalfSpan = REGULAR_STANCE_HALF_WIDTH * (1 - st.tuckBlend);
+      st.bladeHalfSpan =
+        getAnimalStanceHalfWidth(entry.avatar.getAnimal()) * (1 - st.tuckBlend);
       st.worldHeading =
         sample.heading + Math.atan2(st.lateralVel, Math.max(10, st.speed)) * 0.65;
 
@@ -721,7 +723,7 @@ export class RemoteSkaterManager {
 
       st.tucking = false;
       st.tuckBlend += (0 - st.tuckBlend) * (1 - Math.exp(-dt * 14));
-      st.bladeHalfSpan = REGULAR_STANCE_HALF_WIDTH;
+      st.bladeHalfSpan = getAnimalStanceHalfWidth(entry.avatar.getAnimal());
       st.worldHeading =
         sample.heading + Math.atan2(st.lateralVel, Math.max(10, st.speed)) * 0.65;
 

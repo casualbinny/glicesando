@@ -288,11 +288,21 @@ export class SkaterController {
     didBreakCombo: false,
   };
 
+  private stanceHalfWidth = REGULAR_STANCE_HALF_WIDTH;
   private lastEdgeSign: -1 | 0 | 1 = 0;
   private timeSinceEdgeSwitch = 10;
   private edgeSwitchKickReady = false;
   private lastCarveSwitchImpulseTime = -10;
   private elapsedTime = 0;
+
+  setStanceHalfWidth(halfWidth: number): void {
+    this.stanceHalfWidth = Math.max(0.05, halfWidth);
+    this.state.bladeHalfSpan = this.stanceHalfWidth * (1 - this.state.tuckBlend);
+  }
+
+  getStanceHalfWidth(): number {
+    return this.stanceHalfWidth;
+  }
 
   reset(initialS = 0, initialHeading = 0): void {
     this.state.s = initialS;
@@ -302,7 +312,7 @@ export class SkaterController {
     this.state.speed = V_BASE;
     this.state.tucking = false;
     this.state.tuckBlend = 0;
-    this.state.bladeHalfSpan = REGULAR_STANCE_HALF_WIDTH;
+    this.state.bladeHalfSpan = this.stanceHalfWidth;
     this.state.crossoverActive = false;
     this.state.leanAngleRad = 0;
     this.state.glidePhase = 0;
@@ -540,7 +550,7 @@ export class SkaterController {
     if (Math.abs(targetTuck - st.tuckBlend) < 0.002) {
       st.tuckBlend = targetTuck;
     }
-    st.bladeHalfSpan = REGULAR_STANCE_HALF_WIDTH * (1 - st.tuckBlend);
+    st.bladeHalfSpan = this.stanceHalfWidth * (1 - st.tuckBlend);
     this.timeSinceEdgeSwitch += safeDt;
 
     if (st.trickTimer > 0) {

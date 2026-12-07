@@ -11,6 +11,7 @@ import { AudioInputManager } from './audio/AudioInputManager';
 import { AudioSourceManager } from './audio/audioSourceManager';
 import { RAINBOW_BANDS } from './audio/BandPalette';
 import { FoleySynth } from './audio/FoleySynth';
+import { getAnimalStanceHalfWidth } from './game/AnimalRig';
 import { CameraRig } from './game/CameraRig';
 import {
   PATH_RETENTION_DISTANCE_M,
@@ -25,7 +26,6 @@ import { AnimalKind, SkaterAvatar } from './game/SkaterAvatar';
 import {
   MAX_COMBO_LEVEL,
   MAX_COMBO_STACK,
-  REGULAR_STANCE_HALF_WIDTH,
   SkaterController,
 } from './game/SkaterController';
 import { SkaterInterpolator } from './game/skaterInterpolator';
@@ -240,6 +240,7 @@ function bootstrap(): void {
   let speedUnit: SpeedUnit = 'mph';
   let onScreenControlsEnabled = mobileBrowser;
   let selectedAnimal: AnimalKind = 'penguin';
+  skater.setStanceHalfWidth(getAnimalStanceHalfWidth(selectedAnimal));
   let selectedAudio: SelectedAudioChoice = 'none';
   let selectedBuiltInTrackId: string | null = null;
   let selectedFile: File | null = null;
@@ -363,6 +364,7 @@ function bootstrap(): void {
     if (self?.animal && self.animal !== selectedAnimal) {
       selectedAnimal = self.animal;
       avatar.setAnimal(self.animal);
+      skater.setStanceHalfWidth(getAnimalStanceHalfWidth(self.animal));
       hud.setSelectedAnimal(self.animal);
       lobbyOverlay.setSelectedAnimal(self.animal);
       if (mode === 'lobby') {
@@ -824,6 +826,7 @@ function bootstrap(): void {
         }
         selectedAnimal = animal;
         avatar.setAnimal(animal);
+        skater.setStanceHalfWidth(getAnimalStanceHalfWidth(animal));
         lobbyOverlay.setSelectedAnimal(animal);
         if (mode === 'solo' || mode === 'lobby') {
           triggerAnimalSelectTwizzle();
@@ -1412,7 +1415,7 @@ function bootstrap(): void {
       skater.state.speed = 14;
       skater.state.tucking = false;
       skater.state.tuckBlend = 0;
-      skater.state.bladeHalfSpan = REGULAR_STANCE_HALF_WIDTH;
+      skater.state.bladeHalfSpan = skater.getStanceHalfWidth();
       skater.state.trickKind = 'none';
       skater.state.isDrafting = false;
       skater.state.catchUpActive = false;

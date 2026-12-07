@@ -377,6 +377,15 @@ export interface SkinnedAnimalTemplate {
   profile: AnimalAnatomyProfile;
 }
 
+/**
+ * Exact world-space half-width (m) between left and right skate blades in upright stance
+ * for a given animal — keeps orb collection hitboxes 1:1 with each animal's visual blades.
+ */
+export function getAnimalStanceHalfWidth(id: RiggedAnimalId): number {
+  const profile = ANIMAL_ANATOMY[id];
+  return profile.footX * profile.worldScale;
+}
+
 export interface AnimalRigInstance {
   readonly id: RiggedAnimalId;
   readonly profile: AnimalAnatomyProfile;

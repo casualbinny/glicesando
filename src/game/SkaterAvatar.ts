@@ -2804,6 +2804,12 @@ export class SkaterAvatar {
       count = 1;
     }
 
+    // Backward direction along the skater's blades (local +Z -> rear heel tip of each skate)
+    const backX = -Math.sin(state.worldHeading);
+    const backZ = Math.cos(state.worldHeading);
+    const hasBlades = !this.lastGroundedTrickAirborne && Boolean(this.leftFootRig && this.rightFootRig);
+    const heelBackDist = 0.36;
+
     for (let i = 0; i < count; i++) {
       const p = this.sprayPool[this.sprayCursor];
       this.sprayCursor = (this.sprayCursor + 1) % MAX_SPRAY_PARTICLES;
@@ -2817,27 +2823,39 @@ export class SkaterAvatar {
         state.trickKind !== 'none'
           ? 1.8
           : inCombo
-            ? 1.15
+            ? 1.05
             : state.inSnowBank
-              ? 1.4
-              : 0.72;
+              ? 1.3
+              : 0.65;
       p.active = true;
-      p.x = this.worldPos.x + (Math.random() - 0.5) * 0.72;
-      p.y =
-        (state.trickKind !== 'none' ? this.spinRig.position.y + 0.5 : 0.12) +
-        Math.random() * 0.24;
-      p.z = this.worldPos.z + (Math.random() - 0.5) * 0.72;
+      if (state.trickKind !== 'none') {
+        p.x = this.worldPos.x + (Math.random() - 0.5) * 0.55;
+        p.y = this.spinRig.position.y + 0.22 + Math.random() * 0.25;
+        p.z = this.worldPos.z + (Math.random() - 0.5) * 0.55;
+      } else if (hasBlades) {
+        const useLeft = (this.sprayCursor & 1) === 0;
+        const bx = useLeft ? this.bladePositions.lx : this.bladePositions.rx;
+        const bz = useLeft ? this.bladePositions.lz : this.bladePositions.rz;
+        p.x = bx + backX * heelBackDist + (Math.random() - 0.5) * 0.08;
+        p.y = 0.03 + Math.random() * 0.07;
+        p.z = bz + backZ * heelBackDist + (Math.random() - 0.5) * 0.08;
+      } else {
+        p.x = this.worldPos.x + backX * heelBackDist + (Math.random() - 0.5) * 0.16;
+        p.y = 0.03 + Math.random() * 0.07;
+        p.z = this.worldPos.z + backZ * heelBackDist + (Math.random() - 0.5) * 0.16;
+      }
       p.vx =
-        -sample.tx * (2 + Math.random() * 4.2) +
-        sample.rx * (Math.random() - 0.5) * spread * 5;
+        backX * (2.2 + Math.random() * 4.0) +
+        sample.rx * (Math.random() - 0.5) * spread * 4.2;
       p.vy =
-        (inCombo ? 0.9 : 1.05) +
-        Math.random() * (state.trickKind !== 'none' ? 3.5 : 1.75);
+        state.trickKind !== 'none'
+          ? 1.0 + Math.random() * 3.2
+          : (inCombo ? 0.68 : 0.72) + Math.random() * 1.15;
       p.vz =
-        -sample.tz * (2 + Math.random() * 4.2) +
-        sample.rz * (Math.random() - 0.5) * spread * 5;
+        backZ * (2.2 + Math.random() * 4.0) +
+        sample.rz * (Math.random() - 0.5) * spread * 4.2;
       p.age = 0;
-      p.maxAge = state.trickKind !== 'none' ? 0.65 : inCombo ? 0.58 : 0.42;
+      p.maxAge = state.trickKind !== 'none' ? 0.65 : inCombo ? 0.54 : 0.38;
       p.r =
         inCombo || state.trickKind !== 'none'
           ? Math.min(1, c.r * 0.85 + 0.15)
