@@ -23,6 +23,4 @@ pnpm-debug.log*
 .idea/
 
 # In-house asset pipeline & reference files (not part of game deploy)
-raw_models/
-reference_assets/
-scripts/
+internal_tools/
