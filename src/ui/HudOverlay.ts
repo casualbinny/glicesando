@@ -485,17 +485,35 @@ export class HudOverlay {
     const logoLockup = document.createElement('section');
     logoLockup.className = 'logo-lockup';
     const homeTitle = document.createElement('h1');
-    homeTitle.className = 'display-title';
-    homeTitle.textContent = 'GLICESANDO';
-    const slash = document.createElement('div');
-    slash.className = 'speed-slash';
-    slash.setAttribute('aria-hidden', 'true');
-    slash.innerHTML = `
-      <span class="speed-slash-crimson"></span>
-      <span class="speed-slash-frost"></span>
-      <span class="speed-slash-dot"></span>
-    `;
-    logoLockup.append(homeTitle, slash);
+    homeTitle.className = 'home-logo-heading';
+    const homeLogoImg = document.createElement('img');
+    homeLogoImg.className = 'home-logo-img';
+    homeLogoImg.src = '/logo.webp';
+    homeLogoImg.alt = 'GLICESANDO';
+    homeLogoImg.width = 1274;
+    homeLogoImg.height = 328;
+    homeLogoImg.decoding = 'async';
+    homeLogoImg.draggable = false;
+    homeLogoImg.setAttribute('fetchpriority', 'high');
+    homeLogoImg.addEventListener(
+      'error',
+      () => {
+        homeTitle.className = 'display-title';
+        homeTitle.textContent = 'GLICESANDO';
+        const slash = document.createElement('div');
+        slash.className = 'speed-slash';
+        slash.setAttribute('aria-hidden', 'true');
+        slash.innerHTML = `
+          <span class="speed-slash-crimson"></span>
+          <span class="speed-slash-frost"></span>
+          <span class="speed-slash-dot"></span>
+        `;
+        logoLockup.append(slash);
+      },
+      { once: true }
+    );
+    homeTitle.append(homeLogoImg);
+    logoLockup.append(homeTitle);
 
     // Mode Plates: SOLO & PARTY
     const modeGrid = document.createElement('section');
