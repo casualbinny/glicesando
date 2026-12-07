@@ -638,4 +638,73 @@ describe('Sustained hold ribbons, strict hold, and stream protection', () => {
     expect(hitAfterExit).toHaveLength(1);
     expect(hitAfterExit[0].id).toBe(21);
   });
+
+  it('dims other-color orbs and disables their flame particles while riding an active stream, then restores them on exit', () => {
+    const iceGen = createTestIceGenerator();
+    const emptyBeat = makeBeatFeatures([]);
+
+    // Red star head orb (#30) at s=100, mid-trail Red orb (#31) at s=115, other-color Green orb (#32) at s=115
+    iceGen.spawnNetworkOrbs(
+      [
+        { id: 30, bandIndex: 0, s: 100, d: 0, chorusFactor: 0, treeSOffset: 0 },
+        { id: 31, bandIndex: 0, s: 115, d: 0, chorusFactor: 0, treeSOffset: 0 },
+        { id: 32, bandIndex: 3, s: 115, d: 3, chorusFactor: 0, treeSOffset: 0 },
+      ],
+      95,
+      undefined,
+      50
+    );
+    iceGen.spawnNetworkRibbon(
+      {
+        id: 3,
+        headOrbId: 30,
+        bandIndex: 0,
+        chorusFactor: 0,
+        points: [
+          { s: 100, d: 0 },
+          { s: 110, d: 0 },
+          { s: 120, d: 0 },
+        ],
+        sealed: true,
+      },
+      95
+    );
+
+    // Before entering the stream: both Red and Green are full brightness and emitting flame particles
+    for (let i = 0; i < 4; i++) {
+      iceGen.update(0.05, 98, 20, emptyBeat, 1.45, 0, undefined, undefined, {
+        generateOrbs: false,
+      });
+    }
+    expect(iceGen.getBandOrbVisibility(0)).toBe(1);
+    expect(iceGen.getBandOrbVisibility(3)).toBe(1);
+    expect(iceGen.getActiveParticleCountForBand(3)).toBeGreaterThan(0);
+
+    // Collect Red star orb #30 -> enter Red stream
+    expect(iceGen.collectOrbsAt(100.5, 0, 99.5, 0)[0].activatedRibbonId).toBe(3);
+
+    // Advance frames while staying on Red stream -> Green dims and its particles are cleared/disabled
+    for (let i = 0; i < 6; i++) {
+      iceGen.updateRibbonRide(0.05, 105 + i * 0.5, 0);
+      iceGen.update(0.05, 105 + i * 0.5, 20, emptyBeat, 1.45, 0, undefined, undefined, {
+        generateOrbs: false,
+      });
+    }
+    expect(iceGen.getBandOrbVisibility(0)).toBe(1);
+    expect(iceGen.getBandOrbVisibility(3)).toBeLessThan(0.15);
+    expect(iceGen.getActiveParticleCountForBand(0)).toBeGreaterThan(0);
+    expect(iceGen.getActiveParticleCountForBand(3)).toBe(0);
+
+    // Step off the Red stream -> Green brightens back up and resumes flame particles
+    expect(
+      iceGen.updateRibbonRide(RIBBON_STRICT_HOLD_GRACE_SEC + 0.05, 109, 5.0).active
+    ).toBe(false);
+    for (let i = 0; i < 8; i++) {
+      iceGen.update(0.05, 110, 20, emptyBeat, 1.45, 0, undefined, undefined, {
+        generateOrbs: false,
+      });
+    }
+    expect(iceGen.getBandOrbVisibility(3)).toBeGreaterThan(0.95);
+    expect(iceGen.getActiveParticleCountForBand(3)).toBeGreaterThan(0);
+  });
 });

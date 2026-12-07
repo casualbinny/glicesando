@@ -180,6 +180,7 @@ interface HoldRibbon {
 
 interface FlameParticle {
   active: boolean;
+  bandIndex: number;
   x: number;
   y: number;
   z: number;
@@ -430,6 +431,7 @@ export class IceGenerator {
   private readonly holdRibbons: HoldRibbon[] = [];
   private readonly growingRibbonByBand: Array<HoldRibbon | null> = new Array(7).fill(null);
   private readonly bandRibbonCooldown = new Float32Array(7);
+  private readonly bandVisibility = new Float32Array(7).fill(1);
   private readonly removedOrbIds = new Set<number>();
   private readonly trailHeadOrbIds = new Set<number>();
 
@@ -449,14 +451,7 @@ export class IceGenerator {
   private readonly orbCoreGeo = new THREE.OctahedronGeometry(0.29, 0);
   private readonly orbStarGeo = createChristmasTreeStarGeometry();
   private readonly ornamentHangerGeo = createOrnamentHangerGeometry();
-  private readonly ornamentHangerMat = new THREE.MeshStandardMaterial({
-    color: 0xf6cf65,
-    emissive: 0x7c5310,
-    emissiveIntensity: 0.42,
-    roughness: 0.28,
-    metalness: 0.58,
-    flatShading: true,
-  });
+  private readonly ornamentHangerMats: THREE.MeshStandardMaterial[] = [];
   private readonly haloGeo = new THREE.RingGeometry(
     ORB_HITBOX_RADIUS - 0.085,
     ORB_HITBOX_RADIUS,
@@ -554,6 +549,7 @@ export class IceGenerator {
           uniforms: {
             uColor: { value: new THREE.Color(band.hex) },
             uCoreColor: { value: new THREE.Color(band.coreHex) },
+            uVis: { value: 1 },
           },
           vertexShader: `
             varying vec3 vNormalView;
@@ -568,6 +564,7 @@ export class IceGenerator {
           fragmentShader: `
             uniform vec3 uColor;
             uniform vec3 uCoreColor;
+            uniform float uVis;
             varying vec3 vNormalView;
             varying vec3 vViewPos;
             void main() {
@@ -576,8 +573,8 @@ export class IceGenerator {
               float ndotv = clamp(abs(dot(n, v)), 0.0, 1.0);
               float fresnel = pow(1.0 - ndotv, 1.85);
               float coreSheen = pow(ndotv, 2.2) * 0.25;
-              vec3 col = mix(uColor * 1.15, uCoreColor * 1.9, pow(fresnel, 1.5)) + uColor * coreSheen;
-              float alpha = clamp(0.28 + fresnel * 0.85, 0.0, 1.0);
+              vec3 col = (mix(uColor * 1.15, uCoreColor * 1.9, pow(fresnel, 1.5)) + uColor * coreSheen) * mix(0.22, 1.0, uVis);
+              float alpha = clamp(0.28 + fresnel * 0.85, 0.0, 1.0) * mix(0.22, 1.0, uVis);
               gl_FragColor = vec4(col, alpha);
             }
           `,
@@ -585,10 +582,13 @@ export class IceGenerator {
       );
       this.orbStarMats.push(
         new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: true,
           uniforms: {
             uTime: { value: 0 },
             uColor: { value: new THREE.Color(band.hex) },
             uCoreColor: { value: new THREE.Color(band.coreHex) },
+            uVis: { value: 1 },
           },
           vertexShader: /* glsl */ `
             attribute float aRadial;
@@ -607,6 +607,7 @@ export class IceGenerator {
             uniform float uTime;
             uniform vec3 uColor;
             uniform vec3 uCoreColor;
+            uniform float uVis;
             varying float vRadial;
             varying vec3 vNormalView;
             varying vec3 vViewPos;
@@ -618,8 +619,9 @@ export class IceGenerator {
               float twinkle = 0.9 + 0.14 * sin(uTime * 5.2);
               vec3 heart = uCoreColor * 1.65;
               vec3 tips = uColor * 1.45;
-              vec3 col = mix(heart, tips, smoothstep(0.08, 1.0, vRadial)) * facet * twinkle + uCoreColor * rim * 0.45;
-              gl_FragColor = vec4(col, 1.0);
+              vec3 col = (mix(heart, tips, smoothstep(0.08, 1.0, vRadial)) * facet * twinkle + uCoreColor * rim * 0.45) * mix(0.24, 1.0, uVis);
+              float alpha = mix(0.26, 1.0, uVis);
+              gl_FragColor = vec4(col, alpha);
               #include <tonemapping_fragment>
               #include <colorspace_fragment>
             }
@@ -629,6 +631,20 @@ export class IceGenerator {
       this.orbCoreMats.push(
         new THREE.MeshBasicMaterial({
           color: band.coreHex,
+          transparent: true,
+          opacity: 1,
+        })
+      );
+      this.ornamentHangerMats.push(
+        new THREE.MeshStandardMaterial({
+          color: 0xf6cf65,
+          emissive: 0x7c5310,
+          emissiveIntensity: 0.42,
+          roughness: 0.28,
+          metalness: 0.58,
+          flatShading: true,
+          transparent: true,
+          opacity: 1,
         })
       );
       this.haloMats.push(
@@ -676,6 +692,7 @@ export class IceGenerator {
     for (let i = 0; i < MAX_FLAME_PARTICLES; i++) {
       this.flamePool.push({
         active: false,
+        bandIndex: -1,
         x: 0,
         y: -999,
         z: 0,
@@ -749,6 +766,7 @@ export class IceGenerator {
     this.holdRibbons.length = 0;
     this.growingRibbonByBand.fill(null);
     this.bandRibbonCooldown.fill(0);
+    this.bandVisibility.fill(1);
     this.activeRibbonId = -1;
     this.recentlyExitedRibbonEndS = Number.NEGATIVE_INFINITY;
     this.recentlyExitedRibbonBand = -1;
@@ -777,6 +795,28 @@ export class IceGenerator {
     const landed = this.orbs.find((o) => o.id === orbId);
     if (landed) return landed.isStar;
     return this.trailHeadOrbIds.has(orbId);
+  }
+
+  /** Returns normalized brightness [0..1] of orbs in `bandIndex` (0 when dimmed during another color's active stream). */
+  getBandOrbVisibility(bandIndex: number): number {
+    return this.bandVisibility[bandIndex] ?? 1;
+  }
+
+  /** Returns count of currently active flame/burst particles for a given band index. */
+  getActiveParticleCountForBand(bandIndex: number): number {
+    let count = 0;
+    for (let i = 0; i < MAX_FLAME_PARTICLES; i++) {
+      if (this.flamePool[i].active && this.flamePool[i].bandIndex === bandIndex) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private getActiveStreamBand(): number {
+    if (this.activeRibbonId === -1) return -1;
+    const r = this.holdRibbons.find((h) => h.id === this.activeRibbonId);
+    return r && r.state === 'active' ? r.bandIndex : -1;
   }
 
   getHoldRibbonsInfo(): HoldRibbonInfo[] {
@@ -1793,7 +1833,11 @@ export class IceGenerator {
       sb.mesh.rotation.x += dt * 7;
       sb.mesh.rotation.y += dt * 5;
 
-      if (Math.random() < 0.65) {
+      const activeStreamBand = this.getActiveStreamBand();
+      if (
+        (activeStreamBand === -1 || sb.bandIndex === activeStreamBand) &&
+        Math.random() < 0.65
+      ) {
         this.spawnOrbFlameWisp(wx, wy, wz, sb.bandIndex, 0.35);
       }
 
@@ -1826,7 +1870,7 @@ export class IceGenerator {
 
     const hangerMesh = new THREE.Mesh(
       this.ornamentHangerGeo,
-      this.ornamentHangerMat
+      this.ornamentHangerMats[bandIndex]
     );
     orbMesh.add(hangerMesh);
     return orbMesh;
@@ -1878,7 +1922,10 @@ export class IceGenerator {
     orbGroup.add(orbMesh, haloMesh);
     this.group.add(orbGroup);
 
-    this.spawnBurst(this.scratchVec.x, 0.6, this.scratchVec.z, bandIndex, 10);
+    const activeStreamBand = this.getActiveStreamBand();
+    if (activeStreamBand === -1 || bandIndex === activeStreamBand) {
+      this.spawnBurst(this.scratchVec.x, 0.6, this.scratchVec.z, bandIndex, 10);
+    }
 
     this.orbs.push({
       id: orbId,
@@ -1913,9 +1960,26 @@ export class IceGenerator {
     minRetainS = skaterS - 20
   ): void {
     const time = performance.now() * 0.001;
-    for (let b = 0; b < this.orbStarMats.length; b++) {
+    const activeStreamBand = this.getActiveStreamBand();
+    const visAlpha = 1 - Math.exp(-dt * 16);
+
+    for (let b = 0; b < 7; b++) {
+      const targetVis = activeStreamBand === -1 || b === activeStreamBand ? 1 : 0;
+      let vis = this.bandVisibility[b] + (targetVis - this.bandVisibility[b]) * visAlpha;
+      if (Math.abs(targetVis - vis) < 0.004) vis = targetVis;
+      this.bandVisibility[b] = vis;
+
+      this.orbOuterMats[b].uniforms.uVis.value = vis;
       this.orbStarMats[b].uniforms.uTime.value = time;
+      this.orbStarMats[b].uniforms.uVis.value = vis;
+      this.orbStarMats[b].depthWrite = vis > 0.5;
+      this.orbCoreMats[b].opacity = THREE.MathUtils.lerp(0.18, 1.0, vis);
+      this.haloMats[b].opacity = THREE.MathUtils.lerp(0.16, 0.92, vis);
+      this.haloFillMats[b].opacity = THREE.MathUtils.lerp(0.08, 0.62, vis);
+      this.ornamentHangerMats[b].opacity = THREE.MathUtils.lerp(0.24, 1.0, vis);
+      this.ornamentHangerMats[b].emissiveIntensity = THREE.MathUtils.lerp(0.05, 0.42, vis);
     }
+
     for (let i = this.orbs.length - 1; i >= 0; i--) {
       const orb = this.orbs[i];
       if (orb.s < minRetainS) {
@@ -1934,7 +1998,10 @@ export class IceGenerator {
       // Keep ground hitbox circle at exact 1.0 scale once popped in so visual edge === hitbox edge
       orb.haloMesh.scale.setScalar(pop);
 
-      if (orb.s > skaterS - 6 && orb.s < skaterS + 115) {
+      const isDimmedOther = activeStreamBand !== -1 && orb.bandIndex !== activeStreamBand;
+      if (isDimmedOther) {
+        orb.flameAccum = 0;
+      } else if (orb.s > skaterS - 6 && orb.s < skaterS + 115) {
         orb.flameAccum += dt * 26;
         while (orb.flameAccum >= 1) {
           orb.flameAccum -= 1;
@@ -1968,6 +2035,7 @@ export class IceGenerator {
       const angle = Math.random() * Math.PI * 2;
       const spd = 1.0 + Math.random() * 2.2;
       p.active = true;
+      p.bandIndex = -1;
       p.isBurst = true;
       p.x = x;
       p.y = y;
@@ -1998,6 +2066,7 @@ export class IceGenerator {
     const rad = Math.random() * 0.36 * scale;
 
     p.active = true;
+    p.bandIndex = bandIndex;
     p.isBurst = false;
     p.x = x + Math.cos(angle) * rad;
     p.y = y + (Math.random() - 0.35) * 0.35 * scale;
@@ -2027,6 +2096,7 @@ export class IceGenerator {
       const angle = Math.random() * Math.PI * 2;
       const spd = 2.0 + Math.random() * 4.8;
       p.active = true;
+      p.bandIndex = bandIndex;
       p.isBurst = true;
       p.x = x;
       p.y = y;
@@ -2045,11 +2115,21 @@ export class IceGenerator {
   private updateFlameParticles(dt: number): void {
     let any = false;
     const flicker = performance.now() * 0.015;
+    const activeStreamBand = this.getActiveStreamBand();
 
     for (let i = 0; i < MAX_FLAME_PARTICLES; i++) {
       const p = this.flamePool[i];
       if (!p.active) continue;
       any = true;
+      if (
+        activeStreamBand !== -1 &&
+        p.bandIndex !== -1 &&
+        p.bandIndex !== activeStreamBand
+      ) {
+        p.active = false;
+        this.flamePositions[i * 3 + 1] = -999;
+        continue;
+      }
       p.age += dt;
       if (p.age >= p.maxAge) {
         p.active = false;
