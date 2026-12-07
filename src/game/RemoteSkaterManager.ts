@@ -525,9 +525,9 @@ export class RemoteSkaterManager {
     const avatar = new SkaterAvatar(
       this.textures.particleTexture,
       this.textures.scarfTexture,
-      this.scene
+      this.scene,
+      animal
     );
-    avatar.setAnimal(animal);
     avatar.setAccentColor(color);
     avatar.setNameplate(name, color);
     avatar.root.visible = false;

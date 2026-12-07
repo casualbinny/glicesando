@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RAINBOW_BANDS } from '../audio/BandPalette';
-import { loadRiggedAnimal } from '../world/ModelLibrary';
+import { getCachedRiggedAnimal, loadRiggedAnimal } from '../world/ModelLibrary';
 import { BladeWorldPositions } from '../world/WakeMesh';
 import { SplineSample } from '../world/RiverSpline';
 import { AnimalRigInstance, SkateFitProfile } from './AnimalRig';
@@ -150,6 +150,8 @@ export class SkaterAvatar {
   private skateDisposables: Array<{ dispose(): void }> = [];
   private glbMaterials: THREE.MeshPhysicalMaterial[] = [];
   private modelLoadVersion = 0;
+  private isLoadingModel = false;
+  private pendingShowcaseTwizzle = false;
   private animalKind: AnimalKind = 'penguin';
 
   // Trick aura (single-color ring + 7-color ultimate prism vortex)
@@ -254,7 +256,8 @@ export class SkaterAvatar {
   constructor(
     particleTexture: THREE.CanvasTexture,
     scarfTexture: THREE.CanvasTexture,
-    scene: THREE.Scene
+    scene: THREE.Scene,
+    initialAnimal: AnimalKind = 'penguin'
   ) {
     this.matScarf = new THREE.MeshPhysicalMaterial({
       map: scarfTexture,
@@ -341,7 +344,7 @@ export class SkaterAvatar {
     this.shieldRingMesh.visible = false;
     this.root.add(this.shieldRingMesh);
 
-    this.setAnimal('penguin');
+    this.setAnimal(initialAnimal);
     scene.add(this.root);
 
     // Rising fire aura particles for invincible state
@@ -571,6 +574,43 @@ export class SkaterAvatar {
   setAnimal(kind: AnimalKind): void {
     this.animalKind = kind;
     const loadVersion = ++this.modelLoadVersion;
+    this.applyScarfTheme(kind);
+
+    // Synchronous fast path: if the GLB template is already cached, swap immediately with zero flash
+    const cachedRig = getCachedRiggedAnimal(kind, true);
+    if (cachedRig) {
+      this.isLoadingModel = false;
+      this.mountRiggedSkater(cachedRig);
+      return;
+    }
+
+    // Keep any already-mounted GLB visible while the newly requested GLB streams in
+    // (never flash the old procedural low-poly placeholder before the GLB loads).
+    this.isLoadingModel = true;
+    if (this.modelHost.children.length === 0) {
+      this.contactShadowMesh.visible = false;
+    }
+
+    void loadRiggedAnimal(kind, true).then((rig) => {
+      if (this.modelLoadVersion !== loadVersion) {
+        rig?.dispose();
+        return;
+      }
+      this.isLoadingModel = false;
+      if (rig) {
+        this.mountRiggedSkater(rig);
+      } else {
+        // Fallback to procedural geometry only if GLB loading actually fails
+        this.mountProceduralFallback(kind);
+      }
+      if (this.pendingShowcaseTwizzle) {
+        this.pendingShowcaseTwizzle = false;
+        this.triggerShowcaseTwizzle();
+      }
+    });
+  }
+
+  private mountProceduralFallback(kind: AnimalKind): void {
     this.disposeCurrentModel();
     this.modelHost.clear();
     this.scarfRibbons = [];
@@ -583,8 +623,6 @@ export class SkaterAvatar {
     this.animalRig = null;
     this.skaterAnimator.reset();
     this.glbMaterials = [];
-
-    this.applyScarfTheme(kind);
 
     switch (kind) {
       case 'penguin':
@@ -612,15 +650,7 @@ export class SkaterAvatar {
         this.buildArcticOwl();
         break;
     }
-
-    // Asynchronously upgrade to the rigged, auto-skinned textured GLB model when available
-    void loadRiggedAnimal(kind, true).then((rig) => {
-      if (!rig || this.modelLoadVersion !== loadVersion) {
-        rig?.dispose();
-        return;
-      }
-      this.mountRiggedSkater(rig);
-    });
+    this.contactShadowMesh.visible = true;
   }
 
   /**
@@ -851,6 +881,7 @@ export class SkaterAvatar {
     }
 
     this.modelHost.add(rig.root);
+    this.contactShadowMesh.visible = true;
   }
 
   private disposeCurrentModel(): void {
@@ -2434,12 +2465,19 @@ export class SkaterAvatar {
    * briefly before gliding back forward so players can admire the front of the model.
    */
   triggerShowcaseTwizzle(): void {
+    if (this.isLoadingModel) {
+      this.pendingShowcaseTwizzle = true;
+      this.showcaseTwizzleTimer = 0;
+      return;
+    }
+    this.pendingShowcaseTwizzle = false;
     this.showcaseTwizzleDuration = 2.35;
     this.showcaseTwizzleTimer = this.showcaseTwizzleDuration;
     this.showcaseTwizzleDir = this.showcaseTwizzleDir === 1 ? -1 : 1;
   }
 
   cancelShowcaseTwizzle(): void {
+    this.pendingShowcaseTwizzle = false;
     this.showcaseTwizzleTimer = 0;
   }
 

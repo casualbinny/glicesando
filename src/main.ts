@@ -44,6 +44,10 @@ import { RtcHost } from './net/rtcHost';
 import { HudOverlay, SelectedAudioChoice, SpeedUnit } from './ui/HudOverlay';
 import { LobbyOverlay, PrivateRoomView } from './ui/LobbyOverlay';
 import { IceGenerator } from './world/IceGenerator';
+import {
+  preloadAllSkaterModels,
+  preloadRiggedAnimalTemplate,
+} from './world/ModelLibrary';
 import { createProceduralTextureSet } from './world/ProceduralTextures';
 import { RiverSpline } from './world/RiverSpline';
 import {
@@ -242,6 +246,11 @@ function bootstrap(): void {
   let onScreenControlsEnabled = mobileBrowser;
   let selectedAnimal: AnimalKind = 'penguin';
   skater.setStanceHalfWidth(getAnimalStanceHalfWidth(selectedAnimal));
+  // Once the initial skater GLB finishes loading, quietly preload the remaining 7 skater GLBs
+  // in the background so character selection switches instantly between GLB models.
+  void preloadRiggedAnimalTemplate(selectedAnimal).then(() => {
+    window.setTimeout(() => preloadAllSkaterModels(selectedAnimal), 400);
+  });
   let selectedAudio: SelectedAudioChoice = 'none';
   let selectedBuiltInTrackId: string | null = null;
   let selectedFile: File | null = null;
@@ -768,6 +777,7 @@ function bootstrap(): void {
         mode = 'solo';
         hud.setSoloStep('skater', false);
         hud.setMode('solo');
+        preloadAllSkaterModels(selectedAnimal);
         triggerAnimalSelectTwizzle();
       },
       onOpenMultiplayer: () => {
@@ -775,6 +785,7 @@ function bootstrap(): void {
         hud.setMode('lobby');
         lobbyOverlay.showEntryView();
         lobbyOverlay.setVisible(true);
+        preloadAllSkaterModels(selectedAnimal);
         prewarmSignalingServer();
       },
       onBackToHome: () => {

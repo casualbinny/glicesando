@@ -40,6 +40,22 @@ const templateCache = new Map<string, THREE.Group | null>();
 const inflightCache = new Map<string, Promise<THREE.Group | null>>();
 const propCache = new Map<PropAssetId, InstancedPropAsset | null>();
 const skinnedTemplateCache = new Map<RiggedAnimalId, SkinnedAnimalTemplate | null>();
+const skinnedInflightCache = new Map<
+  RiggedAnimalId,
+  Promise<SkinnedAnimalTemplate | null>
+>();
+
+const ALL_SKATER_KINDS: readonly AnimalKind[] = [
+  'penguin',
+  'polar_bear',
+  'seal',
+  'reindeer',
+  'arctic_fox',
+  'arctic_wolf',
+  'arctic_bunny',
+  'arctic_owl',
+];
+let skaterPreloadStarted = false;
 
 let sharedLoader: GLTFLoader | null = null;
 
@@ -184,14 +200,69 @@ export async function preloadRiggedAnimalTemplate(
   if (skinnedTemplateCache.has(id)) {
     return skinnedTemplateCache.get(id) ?? null;
   }
-  const tpl = await loadRawTemplate(id, true);
-  if (!tpl) {
-    skinnedTemplateCache.set(id, null);
-    return null;
+  const inflight = skinnedInflightCache.get(id);
+  if (inflight) {
+    return inflight;
   }
-  const skinned = buildSkinnedAnimalTemplate(tpl, id);
-  skinnedTemplateCache.set(id, skinned);
-  return skinned;
+  const promise = (async () => {
+    try {
+      const tpl = await loadRawTemplate(id, true);
+      if (!tpl) {
+        skinnedTemplateCache.set(id, null);
+        return null;
+      }
+      const skinned = buildSkinnedAnimalTemplate(tpl, id);
+      skinnedTemplateCache.set(id, skinned);
+      return skinned;
+    } finally {
+      skinnedInflightCache.delete(id);
+    }
+  })();
+  skinnedInflightCache.set(id, promise);
+  return promise;
+}
+
+/**
+ * Synchronously instantiates an independent rigged SkinnedMesh if the animal's
+ * GLB template has already been loaded and cached; otherwise returns null.
+ */
+export function getCachedRiggedAnimal(
+  id: RiggedAnimalId,
+  liftAboveIce = true
+): AnimalRigInstance | null {
+  const skinned = skinnedTemplateCache.get(id);
+  if (!skinned) return null;
+  return instantiateAnimalRig(id, skinned, liftAboveIce);
+}
+
+/**
+ * Quietly preloads all 8 selectable skater GLB templates in the background
+ * (2 concurrent fetches at a time) so character switching is instantaneous.
+ */
+export function preloadAllSkaterModels(priority?: AnimalKind): void {
+  if (
+    skaterPreloadStarted ||
+    typeof window === 'undefined' ||
+    typeof fetch === 'undefined'
+  ) {
+    return;
+  }
+  skaterPreloadStarted = true;
+
+  const queue: AnimalKind[] = priority
+    ? [priority, ...ALL_SKATER_KINDS.filter((k) => k !== priority)]
+    : [...ALL_SKATER_KINDS];
+
+  let cursor = 0;
+  const runWorker = async (): Promise<void> => {
+    while (cursor < queue.length) {
+      const next = queue[cursor++];
+      if (skinnedTemplateCache.has(next)) continue;
+      await preloadRiggedAnimalTemplate(next);
+    }
+  };
+
+  void Promise.all([runWorker(), runWorker()]);
 }
 
 /**
